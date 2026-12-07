@@ -1,0 +1,190 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/u84u/coreutils.ai/internal/fsroot"
+	"github.com/u84u/coreutils.ai/internal/mcpserver"
+)
+
+func newInMemorySession(t *testing.T, ws string) (*mcp.ClientSession, func()) {
+	t.Helper()
+	root, err := fsroot.Open(ws)
+	if err != nil {
+		t.Fatalf("Open root: %v", err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	s := mcpserver.New(root, "0.1.0")
+	cts, sts := mcp.NewInMemoryTransports()
+	if _, err := s.Underlying().Connect(context.Background(), cts, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "it-client", Version: "0.1.0"}, nil)
+	cs, err := client.Connect(context.Background(), sts, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	return cs, func() { _ = cs.Close() }
+}
+
+func call(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("CallTool %s: %v", name, err)
+	}
+	return res
+}
+
+func TestIntegrationLsCat(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("# hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "internal", "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "internal", "tools", "x.go"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	// List root.
+	res := call(t, ctx, cs, "ls", map[string]any{"path": "."})
+	if res.IsError {
+		t.Fatalf("ls root errored: %v", res.Content)
+	}
+	rootEntries := entries(t, res)
+	if !containsName(rootEntries, "README.md") || !containsName(rootEntries, "main.go") || !containsName(rootEntries, "internal") {
+		t.Fatalf("unexpected root entries: %v", names(rootEntries))
+	}
+
+	// List nested.
+	res = call(t, ctx, cs, "ls", map[string]any{"path": "internal/tools"})
+	if res.IsError {
+		t.Fatalf("ls nested errored: %v", res.Content)
+	}
+	if !containsName(entries(t, res), "x.go") {
+		t.Fatalf("nested missing x.go: %v", names(entries(t, res)))
+	}
+
+	// Recursive bounded.
+	res = call(t, ctx, cs, "ls", map[string]any{"path": ".", "recursive": true, "max_entries": 1000})
+	if res.IsError {
+		t.Fatalf("ls recursive errored: %v", res.Content)
+	}
+	paths := entryPaths(entries(t, res))
+	if !contains(paths, "internal/tools/x.go") {
+		t.Fatalf("recursive missing internal/tools/x.go: %v", paths)
+	}
+
+	// Traversal rejected.
+	res = call(t, ctx, cs, "ls", map[string]any{"path": ".."})
+	if !res.IsError {
+		t.Fatal("expected traversal rejection")
+	}
+
+	// Cat README.
+	res = call(t, ctx, cs, "cat", map[string]any{"path": "README.md"})
+	if res.IsError {
+		t.Fatalf("cat errored: %v", res.Content)
+	}
+	if content(t, res) != "# hi\n" {
+		t.Fatalf("cat content mismatch: %q", content(t, res))
+	}
+
+	// Cat numbered.
+	res = call(t, ctx, cs, "cat", map[string]any{"path": "main.go", "number_lines": true})
+	if res.IsError {
+		t.Fatalf("cat numbered errored: %v", res.Content)
+	}
+	if content(t, res) != "1\tpackage main\n" {
+		t.Fatalf("cat numbered mismatch: %q", content(t, res))
+	}
+
+	// Cat missing file.
+	res = call(t, ctx, cs, "cat", map[string]any{"path": "does-not-exist.txt"})
+	if !res.IsError {
+		t.Fatal("expected missing file error")
+	}
+
+	// Cat directory.
+	res = call(t, ctx, cs, "cat", map[string]any{"path": "internal"})
+	if !res.IsError {
+		t.Fatal("expected not-a-file error")
+	}
+}
+
+func entries(t *testing.T, res *mcp.CallToolResult) []map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var doc struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return doc.Entries
+}
+
+func names(entries []map[string]any) []string {
+	var out []string
+	for _, e := range entries {
+		out = append(out, e["name"].(string))
+	}
+	return out
+}
+
+func containsName(entries []map[string]any, want string) bool {
+	for _, e := range entries {
+		if e["name"] == want {
+			return true
+		}
+	}
+	return false
+}
+
+func entryPaths(entries []map[string]any) []string {
+	var out []string
+	for _, e := range entries {
+		out = append(out, e["path"].(string))
+	}
+	return out
+}
+
+func contains(paths []string, want string) bool {
+	for _, p := range paths {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+func content(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var doc struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return doc.Content
+}

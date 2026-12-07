@@ -1,0 +1,360 @@
+package ls
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"sort"
+	"time"
+
+	errs "github.com/u84u/coreutils.ai/internal/errors"
+	"github.com/u84u/coreutils.ai/internal/fsroot"
+)
+
+const (
+	DefaultMaxEntries     = 500
+	HardMaxEntries        = 5000
+	DefaultMaxDepth       = 16
+	HardMaxDepth          = 64
+	DefaultMaxOutputBytes = 65536
+	HardMaxOutputBytes    = 1048576
+
+	readBatch = 256
+)
+
+// Entry is a single directory entry in the ls output.
+type Entry struct {
+	Name     string  `json:"name"`
+	Path     string  `json:"path"`
+	Type     string  `json:"type"`
+	Size     *int64  `json:"size,omitempty"`
+	Modified *string `json:"modified,omitempty"`
+}
+
+// Output is the structured ls result.
+type Output struct {
+	Path             string  `json:"path"`
+	Entries          []Entry `json:"entries"`
+	TotalReturned    int     `json:"total_entries_returned"`
+	EntriesInspected int     `json:"entries_inspected"`
+	Truncated        bool    `json:"truncated"`
+	TruncationReason string  `json:"truncation_reason,omitempty"`
+}
+
+// Input is the ls tool input.
+type Input struct {
+	Path            string `json:"path,omitempty"`
+	All             bool   `json:"all,omitempty"`
+	Long            bool   `json:"long,omitempty"`
+	Recursive       bool   `json:"recursive,omitempty"`
+	Sort            string `json:"sort,omitempty"`
+	Reverse         bool   `json:"reverse,omitempty"`
+	DirectoriesOnly bool   `json:"directories_only,omitempty"`
+	FilesOnly       bool   `json:"files_only,omitempty"`
+	MaxEntries      int    `json:"max_entries,omitempty"`
+	MaxDepth        int    `json:"max_depth,omitempty"`
+	MaxOutputBytes  int    `json:"max_output_bytes,omitempty"`
+}
+
+type dirEntry struct {
+	entry Entry
+	isDir bool
+}
+
+type collectState struct {
+	budget       int
+	inspected    int
+	maxDepth     int
+	recursive    bool
+	reverse      bool
+	sortKey      string
+	exhausted    bool
+	depthLimited bool
+}
+
+type Operation struct {
+	root *fsroot.Root
+}
+
+func NewOperation(root *fsroot.Root) *Operation {
+	return &Operation{root: root}
+}
+
+func (op *Operation) Run(ctx context.Context, in Input) (*Output, error) {
+	path := in.Path
+	if path == "" {
+		path = "."
+	}
+	vpath, err := fsroot.ValidatePath(path)
+	if err != nil {
+		return nil, err
+	}
+
+	sortKey := in.Sort
+	if sortKey == "" {
+		sortKey = "name"
+	}
+	if sortKey != "name" && sortKey != "size" && sortKey != "modified" {
+		return nil, errs.New("INVALID_INPUT", "sort must be one of name, size, modified")
+	}
+	if in.DirectoriesOnly && in.FilesOnly {
+		return nil, errs.New("INVALID_INPUT", "directories_only and files_only are mutually exclusive")
+	}
+
+	maxEntries := in.MaxEntries
+	if maxEntries == 0 {
+		maxEntries = DefaultMaxEntries
+	}
+	if maxEntries > HardMaxEntries {
+		return nil, errs.New("INVALID_INPUT", "max_entries exceeds hard maximum of 5000")
+	}
+	maxDepth := in.MaxDepth
+	if maxDepth == 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	if maxDepth > HardMaxDepth {
+		return nil, errs.New("INVALID_INPUT", "max_depth exceeds hard maximum of 64")
+	}
+	maxOut := in.MaxOutputBytes
+	if maxOut == 0 {
+		maxOut = DefaultMaxOutputBytes
+	}
+	if maxOut > HardMaxOutputBytes {
+		return nil, errs.New("INVALID_INPUT", "max_output_bytes exceeds hard maximum of 1048576")
+	}
+
+	probe := &Output{Path: vpath}
+	if serializedSize(probe) > maxOut {
+		return nil, errs.New("INVALID_INPUT", "max_output_bytes too small for response metadata")
+	}
+
+	st := &collectState{
+		budget:    maxEntries,
+		maxDepth:  maxDepth,
+		recursive: in.Recursive,
+		reverse:   in.Reverse,
+		sortKey:   sortKey,
+	}
+
+	flat, err := op.collect(ctx, vpath, 0, in, st)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &Output{Path: vpath}
+	for _, de := range flat {
+		if op.filter(de.entry, in) {
+			out.Entries = append(out.Entries, de.entry)
+		}
+	}
+	out.TotalReturned = len(out.Entries)
+	out.EntriesInspected = st.inspected
+
+	if st.exhausted {
+		out.Truncated = true
+		out.TruncationReason = "max_entries"
+	} else if st.depthLimited {
+		out.Truncated = true
+		out.TruncationReason = "max_depth"
+	}
+
+	if size := serializedSize(out); size > maxOut {
+		out.Entries = truncateToBytes(out, maxOut)
+		out.TotalReturned = len(out.Entries)
+		out.Truncated = true
+		out.TruncationReason = "output_bytes"
+	}
+
+	return out, nil
+}
+
+func (op *Operation) collect(ctx context.Context, relPath string, depth int, in Input, st *collectState) ([]dirEntry, error) {
+	rd, err := op.root.OpenDir(relPath)
+	if err != nil {
+		return nil, mapFSError(err)
+	}
+	defer rd.Close()
+
+	var pending []dirEntry
+	for {
+		if st.budget <= 0 {
+			st.exhausted = true
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, rerr := rd.ReadDir(readBatch)
+		limit := len(batch)
+		if st.budget < limit {
+			limit = st.budget
+		}
+		for i := 0; i < limit; i++ {
+			st.budget--
+			st.inspected++
+			entry, isDir, cerr := op.classify(relPath, batch[i].Name(), in.Long)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if entry == nil {
+				continue
+			}
+			if st.recursive && isDir && depth >= st.maxDepth {
+				st.depthLimited = true
+			}
+			pending = append(pending, dirEntry{entry: *entry, isDir: isDir})
+			if st.budget <= 0 {
+				st.exhausted = true
+				break
+			}
+		}
+		if st.exhausted {
+			break
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, mapFSError(rerr)
+		}
+	}
+
+	sortPending(pending, st.sortKey, st.reverse)
+
+	var out []dirEntry
+	for _, de := range pending {
+		out = append(out, de)
+		if st.recursive && de.isDir && depth < st.maxDepth && st.budget > 0 {
+			children, cerr := op.collect(ctx, de.entry.Path, depth+1, in, st)
+			if cerr != nil {
+				return nil, cerr
+			}
+			out = append(out, children...)
+			if st.exhausted {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (op *Operation) classify(dir string, name string, long bool) (*Entry, bool, error) {
+	full := joinPath(dir, name)
+	info, err := op.root.Lstat(full)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, mapFSError(err)
+	}
+	m := info.Mode()
+	var typ string
+	switch {
+	case m&os.ModeSymlink != 0:
+		typ = "symlink"
+	case m.IsDir():
+		typ = "directory"
+	case m.IsRegular():
+		typ = "file"
+	default:
+		typ = "other"
+	}
+	entry := &Entry{Name: name, Path: full, Type: typ}
+	if long {
+		size := info.Size()
+		entry.Size = &size
+		mod := info.ModTime().UTC().Format(time.RFC3339)
+		entry.Modified = &mod
+	}
+	return entry, typ == "directory", nil
+}
+
+func (op *Operation) filter(entry Entry, in Input) bool {
+	if !in.All && len(entry.Name) > 0 && entry.Name[0] == '.' {
+		return false
+	}
+	if in.DirectoriesOnly && entry.Type != "directory" {
+		return false
+	}
+	if in.FilesOnly && entry.Type != "file" {
+		return false
+	}
+	return true
+}
+
+func joinPath(dir, name string) string {
+	if dir == "." {
+		return name
+	}
+	return dir + "/" + name
+}
+
+func sortPending(entries []dirEntry, sortKey string, reverse bool) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		switch sortKey {
+		case "size":
+			return entries[i].entry.sizeValue() < entries[j].entry.sizeValue()
+		case "modified":
+			return entries[i].entry.modifiedValue() < entries[j].entry.modifiedValue()
+		default:
+			return entries[i].entry.Name < entries[j].entry.Name
+		}
+	})
+	if reverse {
+		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
+			entries[i], entries[j] = entries[j], entries[i]
+		}
+	}
+}
+
+func serializedSize(out *Output) int {
+	b, err := json.Marshal(out)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+func truncateToBytes(out *Output, maxOut int) []Entry {
+	kept := make([]Entry, len(out.Entries))
+	copy(kept, out.Entries)
+	for len(kept) > 0 {
+		out.Entries = kept
+		if size := serializedSize(out); size <= maxOut {
+			return kept
+		}
+		kept = kept[:len(kept)-1]
+	}
+	out.Entries = nil
+	return nil
+}
+
+func mapFSError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errs.Wrap("NOT_FOUND", "path not found", err)
+	case errors.Is(err, os.ErrPermission):
+		return errs.Wrap("PERMISSION_DENIED", "permission denied", err)
+	default:
+		return errs.Wrap("IO_ERROR", "filesystem operation failed", err)
+	}
+}
+
+func (e Entry) sizeValue() int64 {
+	if e.Size != nil {
+		return *e.Size
+	}
+	return 0
+}
+
+func (e Entry) modifiedValue() string {
+	if e.Modified != nil {
+		return *e.Modified
+	}
+	return ""
+}
