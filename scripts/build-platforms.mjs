@@ -6,10 +6,11 @@
 // Requires Go 1.26.5 in PATH. Emits binaries into npm/platforms/<platform>/.
 
 import { execFileSync } from "child_process";
+import { fileURLToPath } from "url";
 import fs from "fs";
 import path from "path";
 
-const ROOT = path.resolve(path.dirname(import.meta.url), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
 const LDFLAGS = `-s -w -X github.com/u84u/coreutils.ai/internal/version.Version=${VERSION}`;
 
