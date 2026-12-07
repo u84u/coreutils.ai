@@ -1,6 +1,6 @@
-# Built binaries
-coreutils-ai.exe
-coreutils-ai
+# Built binaries (root only)
+/coreutils-ai
+/coreutils-ai.exe
 *.exe
 
 # Platform npm packages

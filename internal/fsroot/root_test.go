@@ -47,11 +47,22 @@ func TestValidatePathVolumeWindows(t *testing.T) {
 }
 
 func TestValidatePathTraversal(t *testing.T) {
-	cases := []string{"..", "a/../b", "a/../../b", "foo/..", "..\\foo"}
+	// Forward-slash traversal is rejected on every platform.
+	cases := []string{"..", "a/../b", "a/../../b", "foo/.."}
 	for _, c := range cases {
 		_, err := ValidatePath(c)
 		if err == nil || !errs.IsCode(err, CodePathOutsideWorkspace) {
 			t.Fatalf("expected PATH_OUTSIDE_WORKSPACE for %q, got %v", c, err)
+		}
+	}
+	// Backslash is a separator only on Windows.
+	if runtime.GOOS == "windows" {
+		cases := []string{"..\\foo", "a\\..\\b"}
+		for _, c := range cases {
+			_, err := ValidatePath(c)
+			if err == nil || !errs.IsCode(err, CodePathOutsideWorkspace) {
+				t.Fatalf("expected PATH_OUTSIDE_WORKSPACE for %q, got %v", c, err)
+			}
 		}
 	}
 }
