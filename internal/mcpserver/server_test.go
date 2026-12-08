@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/u84u/coreutils.ai/internal/fsroot"
+	"github.com/u84u/coreutils.ai/internal/roots"
 )
 
 func newTestServer(t *testing.T) (*Server, string) {
@@ -24,12 +24,11 @@ func newTestServer(t *testing.T) (*Server, string) {
 	if err := os.WriteFile(filepath.Join(ws, "sub", "b.txt"), []byte("bb"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	root, err := fsroot.Open(ws)
-	if err != nil {
-		t.Fatalf("Open root: %v", err)
+	registry := roots.NewRegistry()
+	if _, err := registry.Add(ws, true); err != nil {
+		t.Fatalf("Add root: %v", err)
 	}
-	t.Cleanup(func() { _ = root.Close() })
-	return New(root, "0.1.0"), ws
+	return New(registry, "0.1.0"), ws
 }
 
 func connect(t *testing.T, ctx context.Context, s *Server) (*mcp.ClientSession, func()) {
@@ -43,7 +42,7 @@ func connect(t *testing.T, ctx context.Context, s *Server) (*mcp.ClientSession, 
 	if err != nil {
 		t.Fatalf("client connect: %v", err)
 	}
-	return cs, func() { _ = cs.Close() }
+	return cs, func() { _ = cs.Close(); _ = s.Close() }
 }
 
 func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
@@ -87,8 +86,11 @@ func TestMCPToolDiscovery(t *testing.T) {
 	if !contains(names, "ls") || !contains(names, "cat") {
 		t.Fatalf("expected ls and cat tools, got %v", names)
 	}
-	if len(names) != 2 {
-		t.Fatalf("expected exactly 2 tools, got %v", names)
+	if !contains(names, "workspace_list") || !contains(names, "workspace_add") || !contains(names, "workspace_remove") {
+		t.Fatalf("expected workspace tools, got %v", names)
+	}
+	if len(names) != 5 {
+		t.Fatalf("expected exactly 5 tools, got %v", names)
 	}
 }
 

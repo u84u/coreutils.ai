@@ -4,27 +4,36 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/u84u/coreutils.ai/internal/fsroot"
+	"github.com/u84u/coreutils.ai/internal/roots"
 	"github.com/u84u/coreutils.ai/internal/tools/cat"
 	"github.com/u84u/coreutils.ai/internal/tools/ls"
 )
 
 // Server wraps the MCP SDK server and owns tool registration.
 type Server struct {
-	mcp *mcp.Server
+	mcp      *mcp.Server
+	registry *roots.Registry
 }
 
-// New constructs the server, opens the filesystem root once, and registers the
-// ls and cat tools with that shared root.
-func New(root *fsroot.Root, version string) *Server {
+// New constructs the server, opens the filesystem roots once, registers the
+// ls and cat tools with a root resolver, and registers the workspace_*
+// management tools.
+func New(registry *roots.Registry, version string) *Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "coreutils.ai", Version: version}, nil)
-	register(s, root)
-	return &Server{mcp: s}
+	svr := &Server{mcp: s, registry: registry}
+	svr.register(s)
+	return svr
 }
 
-func register(s *mcp.Server, root *fsroot.Root) {
-	mcp.AddTool(s, ls.Tool(), ls.Handler(root))
-	mcp.AddTool(s, cat.Tool(), cat.Handler(root))
+func (s *Server) register(m *mcp.Server) {
+	// ls and cat use a root resolver that looks up root_id from tool input.
+	mcp.AddTool(m, ls.Tool(), ls.Handler(s.registry.Resolve))
+	mcp.AddTool(m, cat.Tool(), cat.Handler(s.registry.Resolve))
+
+	// Workspace management tools operate on the registry directly.
+	mcp.AddTool(m, workspaceListTool(), s.handleWorkspaceList)
+	mcp.AddTool(m, workspaceAddTool(), s.handleWorkspaceAdd)
+	mcp.AddTool(m, workspaceRemoveTool(), s.handleWorkspaceRemove)
 }
 
 // Run serves the server over MCP stdio transport until ctx is cancelled or the
@@ -32,6 +41,11 @@ func register(s *mcp.Server, root *fsroot.Root) {
 // diagnostics go to stderr (configured by the application logger).
 func (s *Server) Run(ctx context.Context) error {
 	return s.mcp.Run(ctx, &mcp.StdioTransport{})
+}
+
+// Close closes all roots in the registry. It is safe to call multiple times.
+func (s *Server) Close() error {
+	return s.registry.Close()
 }
 
 // Underlying returns the SDK server, exposed for in-memory transport tests.

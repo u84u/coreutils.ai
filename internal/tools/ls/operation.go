@@ -45,6 +45,7 @@ type Output struct {
 
 // Input is the ls tool input.
 type Input struct {
+	RootID          string `json:"root_id,omitempty"`
 	Path            string `json:"path,omitempty"`
 	All             bool   `json:"all,omitempty"`
 	Long            bool   `json:"long,omitempty"`

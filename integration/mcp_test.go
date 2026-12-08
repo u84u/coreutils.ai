@@ -8,18 +8,17 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/u84u/coreutils.ai/internal/fsroot"
 	"github.com/u84u/coreutils.ai/internal/mcpserver"
+	"github.com/u84u/coreutils.ai/internal/roots"
 )
 
 func newInMemorySession(t *testing.T, ws string) (*mcp.ClientSession, func()) {
 	t.Helper()
-	root, err := fsroot.Open(ws)
-	if err != nil {
-		t.Fatalf("Open root: %v", err)
+	registry := roots.NewRegistry()
+	if _, err := registry.Add(ws, true); err != nil {
+		t.Fatalf("Add root: %v", err)
 	}
-	t.Cleanup(func() { _ = root.Close() })
-	s := mcpserver.New(root, "0.1.0")
+	s := mcpserver.New(registry, "0.1.0")
 	cts, sts := mcp.NewInMemoryTransports()
 	if _, err := s.Underlying().Connect(context.Background(), cts, nil); err != nil {
 		t.Fatalf("server connect: %v", err)
@@ -29,7 +28,7 @@ func newInMemorySession(t *testing.T, ws string) (*mcp.ClientSession, func()) {
 	if err != nil {
 		t.Fatalf("client connect: %v", err)
 	}
-	return cs, func() { _ = cs.Close() }
+	return cs, func() { _ = cs.Close(); _ = s.Close() }
 }
 
 func call(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {

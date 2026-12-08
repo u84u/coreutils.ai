@@ -18,6 +18,7 @@ const (
 
 // Input is the cat tool input.
 type Input struct {
+	RootID       string `json:"root_id,omitempty"`
 	Path         string `json:"path"`
 	NumberLines  bool   `json:"number_lines,omitempty"`
 	StartLine    int    `json:"start_line,omitempty"`

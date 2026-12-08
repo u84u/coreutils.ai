@@ -10,18 +10,17 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/u84u/coreutils.ai/internal/fsroot"
+	"github.com/u84u/coreutils.ai/internal/roots"
 )
 
 func newBudgetServer(t *testing.T, ws string) (*Server, func()) {
 	t.Helper()
-	root, err := fsroot.Open(ws)
-	if err != nil {
-		t.Fatalf("Open root: %v", err)
+	registry := roots.NewRegistry()
+	if _, err := registry.Add(ws, true); err != nil {
+		t.Fatalf("Add root: %v", err)
 	}
-	s := New(root, "0.1.0")
-	t.Cleanup(func() { _ = root.Close() })
-	return s, func() {}
+	s := New(registry, "0.1.0")
+	return s, func() { _ = s.Close() }
 }
 
 func budgetConnect(t *testing.T, ctx context.Context, s *Server) (*mcp.ClientSession, func()) {
@@ -34,7 +33,7 @@ func budgetConnect(t *testing.T, ctx context.Context, s *Server) (*mcp.ClientSes
 	if err != nil {
 		t.Fatalf("client connect: %v", err)
 	}
-	return cs, func() { _ = cs.Close() }
+	return cs, func() { _ = cs.Close(); _ = s.Close() }
 }
 
 func budgetCallLs(t *testing.T, ctx context.Context, cs *mcp.ClientSession, args map[string]any) *mcp.CallToolResult {
