@@ -14,8 +14,7 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 
 - `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated). Hidden (dot-prefixed) directories are not traversed and hidden entries are omitted unless `all=true`.
 - `cat` — read a regular file with line/byte/scan accounting (UTF-8 only). Directories, FIFOs, devices, sockets, and other non-regular objects are rejected.
-
-More tools (grep, find, head, tail, wc, sort, uniq, sed, xargs, diff) are planned but not implemented.
+- `grep` — search for a literal or regex pattern in files, line by line, with match context (path, line number, text). Binary files are skipped. Supports include/exclude globs, max matches, and max output bytes truncation.
 
 ## MCP architecture
 
@@ -23,7 +22,8 @@ More tools (grep, find, head, tail, wc, sort, uniq, sed, xargs, diff) are planne
 - Transport: MCP stdio. Stdout is reserved for protocol messages; all diagnostics and logs go to stderr via `slog`.
 - Tools use typed handlers generated/validated by the official Go MCP SDK (`github.com/modelcontextprotocol/go-sdk v1.9.0`).
 - Unknown arguments are strictly rejected (JSON Schema `additionalProperties: false`).
-- One `os.Root` workspace handle is opened once and injected into both tools; it is never reopened per operation.
+- Workspace roots are opened once at startup from `COREUTILS_WORKSPACE` (an OS-native path list) and held in a concurrency-safe root registry. Each root has a stable session ID (`root-1`, `root-2`, ...). Startup roots are protected and cannot be removed at runtime.
+- Tools accept an optional `root_id` argument to select a workspace root. When omitted and exactly one root is configured, that root is used; when multiple roots are configured, `root_id` is required.
 - Clean shutdown via context cancellation and `SIGINT`.
 
 ## Repository layout
@@ -32,11 +32,14 @@ More tools (grep, find, head, tail, wc, sort, uniq, sed, xargs, diff) are planne
 cmd/coreutils-ai/main.go     process entry point (loads config, runs app)
 internal/app/app.go          application lifecycle
 internal/config/config.go    COREUTILS_WORKSPACE configuration
-internal/fsroot/             workspace-confined filesystem root (os.Root)
-internal/tools/ls/           ls tool (schema, handler, operation)
-internal/tools/cat/          cat tool (schema, handler, operation)
-internal/mcpserver/          MCP server + tool registration
 internal/errors/             coded errors
+internal/fsroot/             workspace-confined filesystem root (os.Root)
+internal/mcpserver/          MCP server + tool registration
+internal/roots/              multi-root workspace registry
+internal/tools/cat/          cat tool (schema, handler, operation)
+internal/tools/grep/         grep tool (schema, handler, operation)
+internal/tools/ls/           ls tool (schema, handler, operation)
+internal/traversal/          shared traversal walker + line reader
 internal/version/            build-injected version
 integration/                 deterministic + FableCut integration tests
 ```
@@ -49,6 +52,7 @@ Input (all optional unless noted):
 
 | field | type | default | hard max |
 |---|---|---|---|
+| root_id | string | — | — |
 | path | string | `.` | — |
 | all | bool | false | — |
 | long | bool | false | — |
@@ -61,7 +65,7 @@ Input (all optional unless noted):
 | max_depth | int | 16 | 64 |
 | max_output_bytes | int | 65,536 | 1,048,576 |
 
-`directories_only` and `files_only` are mutually exclusive.
+`root_id` selects the workspace root when multiple are configured. `directories_only` and `files_only` are mutually exclusive.
 
 Output: `path`, `entries[]` (name, path, type, size?, modified?), `total_entries_returned`, `entries_inspected`, `truncated`, `truncation_reason`.
 
@@ -75,6 +79,7 @@ Input:
 
 | field | type | default | hard max |
 |---|---|---|---|
+| root_id | string | — | — |
 | path | string | **required** | — |
 | number_lines | bool | false | — |
 | start_line | int | 1 | — |
@@ -86,6 +91,26 @@ Input:
 Only UTF-8 is supported.
 
 Output: `path`, `content`, `start_line`, `end_line`, `lines_returned`, `bytes_returned`, `file_size`, `truncated`, `truncation_reason`, `next_start_line`.
+
+### `grep`
+
+Input (all optional unless noted):
+
+| field | type | default | hard max |
+|---|---|---|---|
+| root_id | string | — | — |
+| pattern | string | **required** | — |
+| path | string | `.` | — |
+| fixed_string | bool | false | — |
+| case_insensitive | bool | false | — |
+| recursive | bool | false | — |
+| all | bool | false | — |
+| include | string[] | — | — |
+| exclude | string[] | — | — |
+| max_matches | int | 10,000 | 10,000 |
+| max_output_bytes | int | 1,048,576 | 1,048,576 |
+
+Output: `path`, `matches[]` (path, line, text), `total_matches`, `files_searched`, `truncated`, `truncation_reason`.
 
 ## Error codes
 
@@ -108,9 +133,11 @@ Failed reads are never silently converted into successful empty output. Unexpect
 Build and run the native Go executable directly:
 
 ```bash
-go build -o coreutils-ai ./cmd/coreutils-ai
-COREUTILS_WORKSPACE=/path/to/workspace ./coreutils-ai
+go build -o coreutils.ai ./cmd/coreutils-ai
+COREUTILS_WORKSPACE=/path/to/workspace ./coreutils.ai
 ```
+
+`COREUTILS_WORKSPACE` accepts an OS-native path list (semicolon on Windows, colon on Unix) for multiple workspace roots. A single path is also supported.
 
 The executable speaks MCP over stdio: stdout carries only protocol messages, and all diagnostics go to stderr. Configure an MCP client to launch the built executable directly (using an absolute path), passing `COREUTILS_WORKSPACE` in the environment.
 
@@ -153,11 +180,18 @@ When `FABLECUT_PATH` is unset, the FableCut test skips and CI does not depend on
 
 All filesystem operations go through `os.Root`, which confines operations to the opened directory tree (including symlink resolutions that would escape). It is **not** a full OS sandbox: mount traversals, bind mounts, `/proc`, and device files are not prohibited. See `docs/security.md`.
 
+## Workspace management
+
+Three additional MCP tools manage the root registry at runtime:
+
+- `workspace_list` — list active roots with their session IDs, origin (`startup` or `runtime`), and protection status. Full absolute paths are hidden.
+- `workspace_add` — add a runtime workspace root (absolute path + reason). Runtime roots are not persisted across sessions.
+- `workspace_remove` — remove a runtime-added root by its session ID. Startup roots from `COREUTILS_WORKSPACE` are protected and cannot be removed.
+
 ## Known limitations
 
-- Only `ls` and `cat` are implemented.
-- Only UTF-8 encoding in `cat`.
-- Line-level continuation only for `cat` (no byte-offset continuation).
+- Only `ls`, `cat`, and `grep` are implemented.
+- Only UTF-8 encoding in `cat` and `grep`.
 - `os.Root` is not a complete OS sandbox.
 
 ## License
