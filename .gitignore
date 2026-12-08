@@ -6,3 +6,6 @@
 # IDE
 .idea/
 .vscode/
+
+# FableCut benchmark clone (ignored, untracked - read-only benchmark)
+FableCut/
