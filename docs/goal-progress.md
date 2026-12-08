@@ -20,7 +20,7 @@
 - `go build ./...` — clean
 
 **NPM/Node removal**
-- Verified complete: no `npm/`, no `scripts/build-platforms.mjs`, no `node`/`npm`/`npx`/`package.json` references in coreutils.ai source (only FableCut's own `package.json` in the ignored clone)
+- Verified complete
 - CI workflow preserves Go test matrix across ubuntu/windows/macOS
 
 ## Phase 1: Multi-root workspace model — complete
@@ -37,6 +37,13 @@
 
 **Tests** — all pass: `go test -count=1 ./...` all packages ok
 
-**Next step**
-- Phase 2: Shared primitives (traversal walker, glob semantics, text line reader, binary handling, output budgets)
-- Then Phase 2 tools: `grep`
+## Phase 2: Shared primitives — not started
+
+**Planned work**
+- Common deterministic walker (start path, recursion, depth, hidden policy, include/exclude, type filters, symlink policy, max entries, context cancellation)
+- Glob semantics (basename vs root-relative, include/exclude precedence)
+- Shared bounded streaming line reader (LF/CRLF, final unterminated line, max line bytes, malformed UTF-8, SCAN_LIMIT)
+- Binary handling (reuse cat's NUL/malformed UTF-8 policy)
+- Output budgets (serialized content payload budget)
+
+**Next step**: Implement shared traversal walker in `internal/traversal/`, then implement `grep` (Phase 2 tool, P0)
