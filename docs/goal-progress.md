@@ -37,13 +37,15 @@
 
 **Tests** — all pass: `go test -count=1 ./...` all packages ok
 
-## Phase 2: Shared primitives — not started
+## Phase 2: Shared primitives — in progress
 
-**Planned work**
-- Common deterministic walker (start path, recursion, depth, hidden policy, include/exclude, type filters, symlink policy, max entries, context cancellation)
-- Glob semantics (basename vs root-relative, include/exclude precedence)
+**Implemented**
+- `internal/traversal/walker.go` — deterministic walker: start path, recursion, depth, hidden policy (exclusion before descent), include/exclude glob patterns, type filters (file/directory/symlink/any), max entries, context cancellation, deterministic name-sorted output within each directory. Uses `fsroot.Root` for confinement.
+- `internal/traversal/walker_test.go` — 10 tests covering non-recursive, recursive, hidden exclude/include, max entries, type filters, include/exclude, deterministic order, context cancellation.
+
+**Planned**
 - Shared bounded streaming line reader (LF/CRLF, final unterminated line, max line bytes, malformed UTF-8, SCAN_LIMIT)
 - Binary handling (reuse cat's NUL/malformed UTF-8 policy)
-- Output budgets (serialized content payload budget)
+- Output budgets (reuse existing MCP budget behavior)
 
-**Next step**: Implement shared traversal walker in `internal/traversal/`, then implement `grep` (Phase 2 tool, P0)
+**Next step**: Implement text line reader, then `grep` tool (P0)
