@@ -151,7 +151,7 @@ func TestCatBinaryFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected BINARY_FILE error")
 	}
-	if !errorsIsCode(err, "BINARY_FILE") {
+	if !errorsIsCode(err, errs.CodeBinaryFile) {
 		t.Fatalf("expected BINARY_FILE, got %v", err)
 	}
 }
@@ -160,7 +160,7 @@ func TestCatMissingFile(t *testing.T) {
 	ws := t.TempDir()
 	root := openRoot(t, ws)
 	_, err := NewOperation(root).Run(context.Background(), Input{Path: "nope.txt"})
-	if err == nil || !errorsIsCode(err, "NOT_FOUND") {
+	if err == nil || !errorsIsCode(err, errs.CodeNotFound) {
 		t.Fatalf("expected NOT_FOUND, got %v", err)
 	}
 }
@@ -172,7 +172,7 @@ func TestCatDirectory(t *testing.T) {
 	}
 	root := openRoot(t, ws)
 	_, err := NewOperation(root).Run(context.Background(), Input{Path: "subdir"})
-	if err == nil || !errorsIsCode(err, "NOT_FILE") {
+	if err == nil || !errorsIsCode(err, errs.CodeNotFile) {
 		t.Fatalf("expected NOT_FILE, got %v", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestCatPathTraversal(t *testing.T) {
 	ws := t.TempDir()
 	root := openRoot(t, ws)
 	_, err := NewOperation(root).Run(context.Background(), Input{Path: "../secret.txt"})
-	if err == nil || !errorsIsCode(err, "PATH_OUTSIDE_WORKSPACE") {
+	if err == nil || !errorsIsCode(err, errs.CodePathOutsideWorkspace) {
 		t.Fatalf("expected PATH_OUTSIDE_WORKSPACE, got %v", err)
 	}
 }
@@ -191,7 +191,7 @@ func TestCatInvalidEncoding(t *testing.T) {
 	writeFile(t, ws, "t.txt", "hi\n")
 	root := openRoot(t, ws)
 	_, err := NewOperation(root).Run(context.Background(), Input{Path: "t.txt", Encoding: "latin-1"})
-	if err == nil || !errorsIsCode(err, "INVALID_INPUT") {
+	if err == nil || !errorsIsCode(err, errs.CodeInvalidInput) {
 		t.Fatalf("expected INVALID_INPUT for encoding, got %v", err)
 	}
 }
@@ -213,11 +213,11 @@ func TestCatStartLineScanAccounting(t *testing.T) {
 	root := openRoot(t, ws)
 	// max_scan_bytes smaller than the bytes needed to reach start_line.
 	_, err := NewOperation(root).Run(context.Background(), Input{Path: "long.txt", StartLine: 100, MaxScanBytes: 100})
-	if err == nil || !errorsIsCode(err, "SCAN_LIMIT") {
+	if err == nil || !errorsIsCode(err, errs.CodeScanLimit) {
 		t.Fatalf("expected SCAN_LIMIT, got %v", err)
 	}
 }
 
-func errorsIsCode(err error, code string) bool {
+func errorsIsCode(err error, code errs.Code) bool {
 	return errs.IsCode(err, code)
 }

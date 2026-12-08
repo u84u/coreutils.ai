@@ -25,7 +25,11 @@ However, `os.Root` is **not a complete OS sandbox**. It does not prohibit every 
 
 ## No shell execution
 
-The server never invokes a shell. All operations are direct Go standard-library filesystem calls. There is no custom JSON-RPC implementation; the official Go MCP SDK handles the protocol.
+The server never invokes a shell. All operations are direct Go standard-library
+filesystem calls. `cat` operates on regular files only: the file type is
+validated via `Stat` before the file is opened or scanned, so directories,
+FIFOs, devices, and sockets are rejected without ever blocking on a read. There
+is no custom JSON-RPC implementation; the official Go MCP SDK handles the protocol.
 
 ## Error codes
 
@@ -33,8 +37,8 @@ Errors carry stable, machine-readable codes: `INVALID_INPUT`, `NOT_FOUND`, `NOT_
 
 ## Resource limits
 
-- `ls`: global entry budget (`max_entries`, hard 5,000), recursion depth (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576), bounded batch directory iteration, no symlink-following recursion.
-- `cat`: line budget (`max_lines`, hard 5,000), byte budget (`max_bytes`, hard 1,048,576), scan budget (`max_scan_bytes`, hard 67,108,864), UTF-8 only.
+- `ls`: global entry budget (`max_entries`, hard 5,000), recursion depth (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576) measured on the structured/text content payload (not the full wire envelope), bounded batch directory iteration, no symlink-following recursion.
+- `cat`: regular files only; line budget (`max_lines`, hard 5,000), byte budget (`max_bytes`, hard 1,048,576), scan budget (`max_scan_bytes`, hard 67,108,864), UTF-8 only. FIFO reads cannot block because the file type is validated before opening.
 
 ## Known limitations
 

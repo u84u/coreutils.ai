@@ -12,8 +12,8 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 
 ## Current tools
 
-- `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated).
-- `cat` — read a file with line/byte/scan accounting (UTF-8 only).
+- `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated). Hidden (dot-prefixed) directories are not traversed and hidden entries are omitted unless `all=true`.
+- `cat` — read a regular file with line/byte/scan accounting (UTF-8 only). Directories, FIFOs, devices, sockets, and other non-regular objects are rejected.
 
 More tools (grep, find, head, tail, wc, sort, uniq, sed, xargs, diff) are planned but not implemented.
 
@@ -67,6 +67,10 @@ Input (all optional unless noted):
 
 Output: `path`, `entries[]` (name, path, type, size?, modified?), `total_entries_returned`, `entries_inspected`, `truncated`, `truncation_reason`.
 
+Sorting is applied per directory (each directory's entries are sorted independently as recursion descends), not globally across the whole tree. Modified-time and size sorting use the entry name as a deterministic tie-breaker. Reverse sorting is the exact reverse of the forward sort.
+
+`max_output_bytes` bounds the structured/text content payload — i.e. the serialized tool output emitted as both `structuredContent` and JSON `content`. It does not bound the entire wire protocol envelope (JSON-RPC framing, IDs, method, params, etc.). Mandatory response metadata (`path`, `total_entries_returned`, `entries_inspected`, `truncated`, `truncation_reason`) is preserved even when output is truncated; if the metadata itself cannot fit, the call fails with `INVALID_INPUT`.
+
 ### `cat`
 
 Input:
@@ -87,15 +91,19 @@ Output: `path`, `content`, `start_line`, `end_line`, `lines_returned`, `bytes_re
 
 ## Error codes
 
+Errors carry stable, machine-readable external string identifiers. Internally
+they are represented with a typed `Code` enum (`internal/errors`), converted to
+the external strings below at a single centralized boundary:
+
 `INVALID_INPUT`, `NOT_FOUND`, `NOT_FILE`, `PERMISSION_DENIED`, `PATH_OUTSIDE_WORKSPACE`, `BINARY_FILE`, `MALFORMED_ENCODING`, `SCAN_LIMIT`, `IO_ERROR`.
+
+Failed reads are never silently converted into successful empty output. Unexpected internal errors are normalized and reported as tool errors rather than silent empty results.
 
 ## Resource limits
 
-- Bounded directory iteration (batch reads, global entry budget across recursion).
-- Recursion depth capped; no symlink-following recursion.
-- Output byte budget measured against the complete serialized response.
-- Line, byte, and scan budgets for `cat`.
-- Mandatory response metadata must fit within `max_output_bytes` or the call fails.
+- `ls`: global entry budget (`max_entries`, hard 5,000), recursion depth (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576) measured on the structured/text content payload (not the full wire envelope), bounded batch directory iteration, no symlink-following recursion.
+- `cat`: regular files only; FIFO/device/socket rejection before opening so reads cannot block; line budget (`max_lines`, hard 5,000), byte budget (`max_bytes`, hard 1,048,576), scan budget (`max_scan_bytes`, hard 67,108,864), UTF-8 only.
+- Mandatory response metadata is preserved under truncation; if the metadata itself cannot fit within `max_output_bytes`, the call fails with `INVALID_INPUT`.
 
 ## Installation
 
@@ -106,6 +114,8 @@ coreutils.ai
 ```
 
 The Go executable is the product; npm is only the delivery layer. A small CommonJS launcher detects the platform, resolves the native executable, spawns it with inherited stdio/stdout/stderr, forwards arguments, and propagates exit status/signals. No MCP or utility logic lives in JavaScript; there are no postinstall or runtime network downloads.
+
+The main package's `optionalDependencies` use local `file:` references to the six platform packages. These are development scaffolding for local installs only; a registry release would replace them with published platform-package versions. The launcher also falls back to the local source-tree `npm/platforms/<platform>/` layout during development.
 
 ## Supported platforms (native binaries)
 

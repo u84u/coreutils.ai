@@ -8,10 +8,11 @@ import (
 	errs "github.com/u84u/coreutils.ai/internal/errors"
 )
 
-// Error codes returned by path validation.
+// Error codes returned by path validation are centralized in the errors
+// package; these aliases keep call sites readable.
 const (
-	CodeInvalidInput         = "INVALID_INPUT"
-	CodePathOutsideWorkspace = "PATH_OUTSIDE_WORKSPACE"
+	CodeInvalidInput         = errs.CodeInvalidInput
+	CodePathOutsideWorkspace = errs.CodePathOutsideWorkspace
 )
 
 // ValidatePath checks a workspace-relative POSIX path supplied by a tool

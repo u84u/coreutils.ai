@@ -18,5 +18,5 @@
     "coreutils.ai-darwin-arm64": "file:../platforms/darwin-arm64"
   },
   "engines": { "node": ">=18" },
-  "scripts": { "test": "node bin/index.js --help 2>&1 | true" }
+  "scripts": { "test": "node test/launcher.js" }
 }

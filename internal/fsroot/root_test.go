@@ -208,3 +208,35 @@ func TestRootOutOfRootSymlink(t *testing.T) {
 		t.Fatal("expected error when opening out-of-root symlink through root")
 	}
 }
+
+func TestRootConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer root.Close()
+
+	done := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			if _, err := root.ReadDir(".", 1024); err != nil {
+				done <- err
+				return
+			}
+			if _, err := root.Stat("hello.txt"); err != nil {
+				done <- err
+				return
+			}
+			done <- nil
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-done; err != nil {
+			t.Fatalf("concurrent root use failed: %v", err)
+		}
+	}
+}

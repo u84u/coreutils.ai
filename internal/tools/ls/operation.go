@@ -97,10 +97,10 @@ func (op *Operation) Run(ctx context.Context, in Input) (*Output, error) {
 		sortKey = "name"
 	}
 	if sortKey != "name" && sortKey != "size" && sortKey != "modified" {
-		return nil, errs.New("INVALID_INPUT", "sort must be one of name, size, modified")
+		return nil, errs.New(errs.CodeInvalidInput, "sort must be one of name, size, modified")
 	}
 	if in.DirectoriesOnly && in.FilesOnly {
-		return nil, errs.New("INVALID_INPUT", "directories_only and files_only are mutually exclusive")
+		return nil, errs.New(errs.CodeInvalidInput, "directories_only and files_only are mutually exclusive")
 	}
 
 	maxEntries := in.MaxEntries
@@ -108,26 +108,26 @@ func (op *Operation) Run(ctx context.Context, in Input) (*Output, error) {
 		maxEntries = DefaultMaxEntries
 	}
 	if maxEntries > HardMaxEntries {
-		return nil, errs.New("INVALID_INPUT", "max_entries exceeds hard maximum of 5000")
+		return nil, errs.New(errs.CodeInvalidInput, "max_entries exceeds hard maximum of 5000")
 	}
 	maxDepth := in.MaxDepth
 	if maxDepth == 0 {
 		maxDepth = DefaultMaxDepth
 	}
 	if maxDepth > HardMaxDepth {
-		return nil, errs.New("INVALID_INPUT", "max_depth exceeds hard maximum of 64")
+		return nil, errs.New(errs.CodeInvalidInput, "max_depth exceeds hard maximum of 64")
 	}
 	maxOut := in.MaxOutputBytes
 	if maxOut == 0 {
 		maxOut = DefaultMaxOutputBytes
 	}
 	if maxOut > HardMaxOutputBytes {
-		return nil, errs.New("INVALID_INPUT", "max_output_bytes exceeds hard maximum of 1048576")
+		return nil, errs.New(errs.CodeInvalidInput, "max_output_bytes exceeds hard maximum of 1048576")
 	}
 
 	probe := &Output{Path: vpath}
 	if serializedSize(probe) > maxOut {
-		return nil, errs.New("INVALID_INPUT", "max_output_bytes too small for response metadata")
+		return nil, errs.New(errs.CodeInvalidInput, "max_output_bytes too small for response metadata")
 	}
 
 	st := &collectState{
@@ -226,7 +226,9 @@ func (op *Operation) collect(ctx context.Context, relPath string, depth int, in 
 	var out []dirEntry
 	for _, de := range pending {
 		out = append(out, de)
-		if st.recursive && de.isDir && depth < st.maxDepth && st.budget > 0 {
+		// Hidden directories are never traversed when all=false, so visible
+		// descendants of hidden directories cannot leak into the output.
+		if st.recursive && de.isDir && depth < st.maxDepth && st.budget > 0 && (in.All || !isHidden(de.entry.Name)) {
 			children, cerr := op.collect(ctx, de.entry.Path, depth+1, in, st)
 			if cerr != nil {
 				return nil, cerr
@@ -238,6 +240,11 @@ func (op *Operation) collect(ctx context.Context, relPath string, depth int, in 
 		}
 	}
 	return out, nil
+}
+
+// isHidden reports whether a path entry name is hidden (dot-prefixed).
+func isHidden(name string) bool {
+	return len(name) > 0 && name[0] == '.'
 }
 
 func (op *Operation) classify(dir string, name string, long bool) (*Entry, bool, error) {
@@ -295,9 +302,17 @@ func sortPending(entries []dirEntry, sortKey string, reverse bool) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		switch sortKey {
 		case "size":
-			return entries[i].entry.sizeValue() < entries[j].entry.sizeValue()
+			if si, sj := entries[i].entry.sizeValue(), entries[j].entry.sizeValue(); si != sj {
+				return si < sj
+			}
+			// Deterministic tie-break for equal sizes.
+			return entries[i].entry.Name < entries[j].entry.Name
 		case "modified":
-			return entries[i].entry.modifiedValue() < entries[j].entry.modifiedValue()
+			if mi, mj := entries[i].entry.modifiedValue(), entries[j].entry.modifiedValue(); mi != mj {
+				return mi < mj
+			}
+			// Deterministic tie-break for equal modification times.
+			return entries[i].entry.Name < entries[j].entry.Name
 		default:
 			return entries[i].entry.Name < entries[j].entry.Name
 		}
@@ -337,11 +352,11 @@ func mapFSError(err error) error {
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return errs.Wrap("NOT_FOUND", "path not found", err)
+		return errs.Wrap(errs.CodeNotFound, "path not found", err)
 	case errors.Is(err, os.ErrPermission):
-		return errs.Wrap("PERMISSION_DENIED", "permission denied", err)
+		return errs.Wrap(errs.CodePermissionDenied, "permission denied", err)
 	default:
-		return errs.Wrap("IO_ERROR", "filesystem operation failed", err)
+		return errs.Wrap(errs.CodeIO, "filesystem operation failed", err)
 	}
 }
 
