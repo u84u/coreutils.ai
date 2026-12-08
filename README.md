@@ -39,8 +39,6 @@ internal/mcpserver/          MCP server + tool registration
 internal/errors/             coded errors
 internal/version/            build-injected version
 integration/                 deterministic + FableCut integration tests
-npm/                         CommonJS launcher + native platform packages
-scripts/build-platforms.mjs  six-target release build
 ```
 
 ## Input / output schemas
@@ -107,28 +105,14 @@ Failed reads are never silently converted into successful empty output. Unexpect
 
 ## Installation
 
+Build and run the native Go executable directly:
+
 ```bash
-npx coreutils.ai
-npm install -g coreutils.ai
-coreutils.ai
+go build -o coreutils-ai ./cmd/coreutils-ai
+COREUTILS_WORKSPACE=/path/to/workspace ./coreutils-ai
 ```
 
-The Go executable is the product; npm is only the delivery layer. A small CommonJS launcher detects the platform, resolves the native executable, spawns it with inherited stdio/stdout/stderr, forwards arguments, and propagates exit status/signals. No MCP or utility logic lives in JavaScript; there are no postinstall or runtime network downloads.
-
-The main package's `optionalDependencies` use local `file:` references to the six platform packages. These are development scaffolding for local installs only; a registry release would replace them with published platform-package versions. The launcher also falls back to the local source-tree `npm/platforms/<platform>/` layout during development.
-
-## Supported platforms (native binaries)
-
-| npm package | Go target |
-|---|---|
-| coreutils.ai-win32-x64 | windows/amd64 (.exe) |
-| coreutils.ai-win32-arm64 | windows/arm64 (.exe) |
-| coreutils.ai-linux-x64 | linux/amd64 |
-| coreutils.ai-linux-arm64 | linux/arm64 |
-| coreutils.ai-darwin-x64 | darwin/amd64 |
-| coreutils.ai-darwin-arm64 | darwin/arm64 |
-
-Builds use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, and linker-injected version metadata.
+The executable speaks MCP over stdio: stdout carries only protocol messages, and all diagnostics go to stderr. Configure an MCP client to launch the built executable directly (using an absolute path), passing `COREUTILS_WORKSPACE` in the environment.
 
 ## Build
 
@@ -136,7 +120,12 @@ Requires Go 1.26.5.
 
 ```bash
 go build ./cmd/coreutils-ai
-node scripts/build-platforms.mjs   # six release targets
+```
+
+Cross-compile for other platforms with `GOOS`/`GOARCH`, for example:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o coreutils-ai ./cmd/coreutils-ai
 ```
 
 ## Tests
@@ -170,7 +159,6 @@ All filesystem operations go through `os.Root`, which confines operations to the
 - Only UTF-8 encoding in `cat`.
 - Line-level continuation only for `cat` (no byte-offset continuation).
 - `os.Root` is not a complete OS sandbox.
-- The npm platform packages are not published from CI.
 
 ## License
 

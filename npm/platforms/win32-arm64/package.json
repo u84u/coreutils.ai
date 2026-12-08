@@ -1,9 +1,0 @@
-{
-  "name": "coreutils.ai-win32-arm64",
-  "version": "0.1.0",
-  "description": "coreutils.ai native executable for windows/arm64",
-  "os": ["win32"],
-  "cpu": ["arm64"],
-  "files": ["coreutils-ai.exe"],
-  "license": "MIT"
-}

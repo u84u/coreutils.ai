@@ -1,9 +1,0 @@
-{
-  "name": "coreutils.ai-darwin-arm64",
-  "version": "0.1.0",
-  "description": "coreutils.ai native executable for darwin/arm64",
-  "os": ["darwin"],
-  "cpu": ["arm64"],
-  "files": ["coreutils-ai"],
-  "license": "MIT"
-}

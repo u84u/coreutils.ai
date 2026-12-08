@@ -3,12 +3,6 @@
 /coreutils-ai.exe
 *.exe
 
-# Platform npm packages
-npm/coreutils.ai/*.tgz
-npm/platforms/*/*.tgz
-npm/platforms/*/coreutils-ai*
-npm/platforms/*/coreutils-ai.exe
-
 # IDE
 .idea/
 .vscode/
