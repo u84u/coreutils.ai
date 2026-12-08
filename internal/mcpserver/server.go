@@ -6,6 +6,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/u84u/coreutils.ai/internal/roots"
 	"github.com/u84u/coreutils.ai/internal/tools/cat"
+	"github.com/u84u/coreutils.ai/internal/tools/grep"
 	"github.com/u84u/coreutils.ai/internal/tools/ls"
 )
 
@@ -29,6 +30,7 @@ func (s *Server) register(m *mcp.Server) {
 	// ls and cat use a root resolver that looks up root_id from tool input.
 	mcp.AddTool(m, ls.Tool(), ls.Handler(s.registry.Resolve))
 	mcp.AddTool(m, cat.Tool(), cat.Handler(s.registry.Resolve))
+	mcp.AddTool(m, grep.Tool(), grep.Handler(s.registry.Resolve))
 
 	// Workspace management tools operate on the registry directly.
 	mcp.AddTool(m, workspaceListTool(), s.handleWorkspaceList)

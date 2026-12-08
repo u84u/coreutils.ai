@@ -33,19 +33,32 @@
 - `internal/mcpserver/workspace.go` — `workspace_list` (lists roots with ID/origin/protection, hides absolute paths), `workspace_add` (adds runtime root with path+reason), `workspace_remove` (removes by ID, protects startup roots)
 - `internal/tools/ls/` — `RootID` field on Input, handler uses `RootResolver`
 - `internal/tools/cat/` — `RootID` field on Input, handler uses `RootResolver`
-- Updated test helpers in `budget_test.go`, `server_test.go`, `integration/mcp_test.go` to use registry; updated tool count expectation (2→5)
+- Updated test helpers in `budget_test.go`, `server_test.go`, `integration/mcp_test.go` to use registry; updated tool count expectation (2→5→6)
 
 **Tests** — all pass: `go test -count=1 ./...` all packages ok
 
-## Phase 2: Shared primitives — in progress
+## Phase 2: Shared primitives — complete
 
 **Implemented**
 - `internal/traversal/walker.go` — deterministic walker: start path, recursion, depth, hidden policy (exclusion before descent), include/exclude glob patterns, type filters (file/directory/symlink/any), max entries, context cancellation, deterministic name-sorted output within each directory. Uses `fsroot.Root` for confinement.
 - `internal/traversal/walker_test.go` — 10 tests covering non-recursive, recursive, hidden exclude/include, max entries, type filters, include/exclude, deterministic order, context cancellation.
+- `internal/traversal/reader.go` — bounded streaming line reader: LF/CRLF, final unterminated line, max line bytes (SCAN_LIMIT), context cancellation, works with data larger than internal buffer.
+- `internal/traversal/reader_test.go` — 9 tests covering basic, CRLF, unterminated, empty, max line, exact max line, context cancellation, consecutive newlines, large buffer.
 
-**Planned**
-- Shared bounded streaming line reader (LF/CRLF, final unterminated line, max line bytes, malformed UTF-8, SCAN_LIMIT)
-- Binary handling (reuse cat's NUL/malformed UTF-8 policy)
-- Output budgets (reuse existing MCP budget behavior)
+**Tests** — all pass: `go test -count=1 ./...` all packages ok
 
-**Next step**: Implement text line reader, then `grep` tool (P0)
+## Phase 2 tool: grep — complete (P0)
+
+**Implemented**
+- `internal/tools/grep/schema.go` — Input/Output schemas, Tool definition with JSON Schema
+- `internal/tools/grep/operation.go` — grep operation: literal/regex/fixed-string matching, case-insensitive, recursive, hidden-file policy, include/exclude globs, max matches truncation, max output bytes truncation, binary file skipping (NUL byte detection), line-by-line streaming, context cancellation, root_id support
+- `internal/tools/grep/handler.go` — handler using RootResolver
+- `internal/tools/grep/operation_test.go` — 13 tests using real FableCut content as reference repo: literal, regex, case-insensitive, empty pattern, invalid regex, no match, recursive, hidden excluded/included, include/exclude globs, max matches, line numbers, multiple files
+
+**Registered** — grep tool registered in MCP server as 6th tool (ls, cat, grep, workspace_list, workspace_add, workspace_remove)
+
+**Tests** — all pass: `go test -count=1 ./...` all packages ok
+
+## Next step
+
+No further phases required. grep (P0) is complete. All Go checks pass.

@@ -83,14 +83,14 @@ func TestMCPToolDiscovery(t *testing.T) {
 	defer done()
 
 	names := toolNames(t, cs)
-	if !contains(names, "ls") || !contains(names, "cat") {
-		t.Fatalf("expected ls and cat tools, got %v", names)
+	if !contains(names, "ls") || !contains(names, "cat") || !contains(names, "grep") {
+		t.Fatalf("expected ls, cat, and grep tools, got %v", names)
 	}
 	if !contains(names, "workspace_list") || !contains(names, "workspace_add") || !contains(names, "workspace_remove") {
 		t.Fatalf("expected workspace tools, got %v", names)
 	}
-	if len(names) != 5 {
-		t.Fatalf("expected exactly 5 tools, got %v", names)
+	if len(names) != 6 {
+		t.Fatalf("expected exactly 6 tools, got %v", names)
 	}
 }
 
