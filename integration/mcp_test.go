@@ -553,3 +553,54 @@ func TestIntegrationTree(t *testing.T) {
 		t.Fatalf("truncation: %+v", doc)
 	}
 }
+
+func TestIntegrationDiff(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "b.txt"), []byte("one\nTWO\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "diff", map[string]any{"path_a": "a.txt", "path_b": "b.txt"})
+	if res.IsError {
+		t.Fatalf("diff errored: %v", res.Content)
+	}
+	var doc struct {
+		Identical    bool `json:"identical"`
+		LinesAdded   int  `json:"lines_added"`
+		LinesRemoved int  `json:"lines_removed"`
+		Hunks        []struct {
+			Lines []string `json:"lines"`
+		} `json:"hunks"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if doc.Identical || doc.LinesAdded != 1 || doc.LinesRemoved != 1 || len(doc.Hunks) != 1 {
+		t.Fatalf("got %+v", doc)
+	}
+
+	res = call(t, ctx, cs, "diff", map[string]any{"path_a": "a.txt", "path_b": "a.txt"})
+	if res.IsError {
+		t.Fatalf("diff errored: %v", res.Content)
+	}
+	raw, err = json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !doc.Identical {
+		t.Fatalf("same file not identical: %+v", doc)
+	}
+}

@@ -18,6 +18,7 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 - `tail` — return the last lines of a regular text file. It reads backwards with bounded memory and rejects binary files.
 - `wc` — count lines, words, bytes, and optionally runes in a regular file. Counts are marked incomplete at the scan limit.
 - `tree` — list a directory hierarchy as structured entries with path, name, type, and depth. Recursion, entry count, and output size are bounded.
+- `diff` — compare two regular files and return line changes in hunks. Binary files get a concise summary; large inputs return an explicit limit.
 - `grep` — search for a literal or regex pattern in files, line by line, with match context (path, line number, text). Binary files are skipped. Supports include/exclude globs, max matches, and max output bytes truncation.
 - `stat` — report metadata for one path: type, size (regular files only), UTC modification time, permissions, and safe symlink details. It never reads file content.
 - `find` — find files and directories by name glob, path pattern, type, or extension. It traverses recursively up to `max_depth` and returns metadata only; symlinks are listed but never followed.
@@ -44,6 +45,7 @@ internal/fsroot/             workspace-confined filesystem root (os.Root)
 internal/mcpserver/          MCP server + tool registration
 internal/roots/              multi-root workspace registry
 internal/tools/cat/          cat tool (schema, handler, operation)
+internal/tools/diff/         diff tool (schema, handler, operation)
 internal/tools/file/         file tool (schema, handler, operation)
 internal/tools/find/         find tool (schema, handler, operation)
 internal/tools/grep/         grep tool (schema, handler, operation)
@@ -233,6 +235,23 @@ Output: `path`, `entries[]` (path, name, type, depth), `total_entries_returned`,
 
 `depth` is relative to the start path: direct children are depth 1. Hidden entries are skipped and not traversed unless `all=true`. `exclude` also stops descent into a matching directory. Entries are listed in name-sorted depth-first order. Symlinks are listed as `symlink` and never followed. `directory_count` and `file_count` cover the returned entries only. A `path` that is not a directory is rejected with `INVALID_INPUT`.
 
+### `diff`
+
+Input:
+
+| field | type | default | hard max |
+|---|---|---|---|
+| root_id | string | — | — |
+| path_a | string | — (required) | — |
+| path_b | string | — (required) | — |
+| mode | "auto\|text\|binary" | "auto" | — |
+| context | int | 3 | 20 |
+| max_output_bytes | int | 65,536 | 1,048,576 |
+
+Output: `path_a`, `path_b`, `mode`, `identical`, `file_size_a`, `file_size_b`, `lines_added`, `lines_removed`, `hunks[]` (`old_start`, `old_lines`, `new_start`, `new_lines`, `lines`), `hunk_count`, `truncated`, `truncation_reason?` (`max_output_bytes` or `complexity_limit`).
+
+Hunk lines start with a space (context), `-` (only in `path_a`), or `+` (only in `path_b`). This is a simple line diff, not a GNU unified diff. Lines are compared byte-exact except that the LF separator is not part of the line, so a trailing newline alone does not count as a difference, and a CRLF file differs from an LF file on every line. `mode: auto` uses the binary summary when either file has a NUL byte in its first 8,192 bytes; `binary` always summarises and never returns content. Each file is capped at 8 MiB (`RESOURCE_LIMIT`), and a line diff that would need more than 1,000,000 comparison cells returns `complexity_limit` without hunks.
+
 ### `file`
 
 Input:
@@ -268,6 +287,7 @@ Failed reads are never silently converted into successful empty output. Unexpect
 - `tail`: reverse block read with bounded memory, 8 MiB scan cap, line budget (`lines`, hard 5,000), output byte budget (`max_bytes`, hard 1,048,576), regular files only.
 - `wc`: streaming scan in 64 KiB chunks, scan budget (`max_scan_bytes`, hard 67,108,864), counts marked incomplete at the limit, byte count from metadata.
 - `tree`: depth budget (`max_depth`, hard 64), entry budget (`max_entries`, hard 5,000), output byte budget (`max_output_bytes`, hard 1,048,576), name-sorted deterministic order, metadata only, no symlink following.
+- `diff`: 8 MiB per file input cap, 1,000,000 LCS cell cap with an explicit `complexity_limit` result, context budget (`context`, hard 20), output byte budget (`max_output_bytes`, hard 1,048,576), binary files summarised without content.
 - Mandatory response metadata is preserved under truncation; if the metadata itself cannot fit within `max_output_bytes`, the call fails with `INVALID_INPUT`.
 
 ## Installation
@@ -322,7 +342,7 @@ Three additional MCP tools manage the root registry at runtime:
 
 ## Known limitations
 
-- Only `ls`, `cat`, `head`, `tail`, `wc`, `tree`, `grep`, `stat`, `find`, and `file` are implemented.
+- Only `ls`, `cat`, `head`, `tail`, `wc`, `tree`, `diff`, `grep`, `stat`, `find`, and `file` are implemented.
 - Only UTF-8 encoding in `cat` and `grep`.
 - `os.Root` is not a complete OS sandbox.
 

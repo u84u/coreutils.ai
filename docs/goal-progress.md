@@ -132,6 +132,16 @@
 
 **Registered** — tree is the 13th tool. MCP discovery and `TestIntegrationTree` cover it. README and `docs/security.md` updated.
 
+## Phase 2 tool: diff — complete (P1)
+
+**Implemented**
+- `internal/tools/diff/schema.go` — Input/Output schemas, Tool definition; `mode` enum, bounded `context`/`max_output_bytes`
+- `internal/tools/diff/operation.go` — two-path compare in one root, text/binary/auto mode, byte-exact line compare except the LF separator, LCS line diff with a 1,000,000-cell cap, hunk grouping with merged context windows, `max_output_bytes`/`complexity_limit` truncation, 8 MiB per-file input cap, no shelling out
+- `internal/tools/diff/handler.go` — handler using `RootResolver`
+- `internal/tools/diff/operation_test.go` — 23 tests: identical, insert, delete, replace, line numbers, context lines, merged and separate hunks, trailing newline, CRLF, binary auto and forced, text mode, complexity limit, output budget, large input, missing, directory, invalid input, escape, limits, cancellation
+
+**Registered** — diff is the 14th tool. MCP discovery and `TestIntegrationDiff` cover it. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `diff`.
+All P0 and P1 tools from the plan are complete. The P2 write tools (`write`, `edit`, `mkdir`, `move`, `remove`, and the rest) need a security review before they start.
