@@ -15,6 +15,7 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 - `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated). Hidden (dot-prefixed) directories are not traversed and hidden entries are omitted unless `all=true`.
 - `cat` — read a regular file with line/byte/scan accounting (UTF-8 only). Directories, FIFOs, devices, sockets, and other non-regular objects are rejected.
 - `grep` — search for a literal or regex pattern in files, line by line, with match context (path, line number, text). Binary files are skipped. Supports include/exclude globs, max matches, and max output bytes truncation.
+- `stat` — report metadata for one path: type, size (regular files only), UTC modification time, permissions, and safe symlink details. It never reads file content.
 
 ## MCP architecture
 
@@ -39,6 +40,7 @@ internal/roots/              multi-root workspace registry
 internal/tools/cat/          cat tool (schema, handler, operation)
 internal/tools/grep/         grep tool (schema, handler, operation)
 internal/tools/ls/           ls tool (schema, handler, operation)
+internal/tools/stat/         stat tool (schema, handler, operation)
 internal/traversal/          shared traversal walker + line reader
 internal/version/            build-injected version
 integration/                 MCP protocol integration tests
@@ -114,6 +116,20 @@ Input (all optional unless noted):
 
 Output: `path`, `matches[]` (path, line, text), `total_matches`, `files_searched`, `truncated`, `truncation_reason`.
 
+### `stat`
+
+Input:
+
+| field | type | default |
+|---|---|---|
+| root_id | string | — |
+| path | string | **required** |
+| follow_symlink | bool | false |
+
+Output: `path`, `type` (`file|directory|symlink|other`), `size?`, `modified` (UTC RFC3339), `mode` (octal permissions), `followed_symlink?`, `symlink_target?`, `symlink_target_outside_workspace?`.
+
+`stat` uses `Lstat` first, so a symlink is reported as `symlink` unless `follow_symlink=true`. `size` is reported only for regular files. A symlink target is printed root-relative only when it stays inside the workspace; an absolute or escaping target is never printed, and following it fails with `SYMLINK_NOT_ALLOWED`.
+
 ## Error codes
 
 Errors carry stable, machine-readable external string identifiers. Internally
@@ -182,7 +198,7 @@ Three additional MCP tools manage the root registry at runtime:
 
 ## Known limitations
 
-- Only `ls`, `cat`, and `grep` are implemented.
+- Only `ls`, `cat`, `grep`, and `stat` are implemented.
 - Only UTF-8 encoding in `cat` and `grep`.
 - `os.Root` is not a complete OS sandbox.
 

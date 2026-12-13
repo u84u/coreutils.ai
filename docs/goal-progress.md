@@ -55,6 +55,20 @@
 
 **Tests** — all pass: `go test -count=1 ./...` all packages ok
 
+## Phase 2 tool: stat — complete (P0)
+
+**Implemented**
+- `internal/tools/stat/schema.go` — Input/Output schemas, Tool definition; `path` is required
+- `internal/tools/stat/operation.go` — `Lstat` first, `follow_symlink` opt-in, type/size/mtime/mode output, root-relative symlink target only when it stays inside the workspace, escaping target reported by flag only, `SYMLINK_NOT_ALLOWED` on follow
+- `internal/tools/stat/handler.go` — handler using `RootResolver`
+- `internal/fsroot/root.go` — new `Readlink` accessor on the confined root
+- `internal/tools/stat/operation_test.go` — 13 tests: regular file, permissions, directory, missing, empty path, traversal and absolute path, no absolute path leak, symlink not followed/followed, nested relative target, outside target, broken link, cancellation
+- `internal/tools/stat/fifo_unix_test.go` — FIFO identified from metadata as `other` without opening (Unix build tag)
+
+**Registered** — stat is the 7th tool (ls, cat, grep, stat, workspace_list, workspace_add, workspace_remove); MCP discovery and a new `TestIntegrationStat` cover it. README and `docs/security.md` updated.
+
+**Tests** — all pass: `gofmt -l .` clean, `go vet ./...`, `go test -count=1 ./...`, `go build ./cmd/coreutils-ai`, `GOOS=linux go vet ./...`.
+
 ## Next step
 
-No further phases required. grep (P0) is complete. All Go checks pass.
+Next P0 tool from the plan: `find` (metadata and name traversal). `stat` is complete.

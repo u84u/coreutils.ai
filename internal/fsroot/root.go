@@ -92,6 +92,17 @@ func (r *Root) Lstat(name string) (os.FileInfo, error) {
 	return r.root.Lstat(name)
 }
 
+// Readlink returns the target of the named symlink relative to the workspace
+// root. The target is returned as stored and is not resolved or validated.
+func (r *Root) Readlink(name string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.root == nil {
+		return "", fmt.Errorf("root closed: %w", fs.ErrClosed)
+	}
+	return r.root.Readlink(name)
+}
+
 // ReadDir reads up to n entries from the named directory relative to the
 // workspace root, supporting bounded iteration.
 func (r *Root) ReadDir(name string, n int) ([]fs.DirEntry, error) {

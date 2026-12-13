@@ -8,6 +8,7 @@ import (
 	"github.com/u84u/coreutils.ai/internal/tools/cat"
 	"github.com/u84u/coreutils.ai/internal/tools/grep"
 	"github.com/u84u/coreutils.ai/internal/tools/ls"
+	"github.com/u84u/coreutils.ai/internal/tools/stat"
 )
 
 // Server wraps the MCP SDK server and owns tool registration.
@@ -17,8 +18,8 @@ type Server struct {
 }
 
 // New constructs the server, opens the filesystem roots once, registers the
-// ls and cat tools with a root resolver, and registers the workspace_*
-// management tools.
+// path tools (ls, cat, grep, stat) with a root resolver, and registers the
+// workspace_* management tools.
 func New(registry *roots.Registry, version string) *Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "coreutils.ai", Version: version}, nil)
 	svr := &Server{mcp: s, registry: registry}
@@ -27,10 +28,11 @@ func New(registry *roots.Registry, version string) *Server {
 }
 
 func (s *Server) register(m *mcp.Server) {
-	// ls and cat use a root resolver that looks up root_id from tool input.
+	// Path tools use a root resolver that looks up root_id from tool input.
 	mcp.AddTool(m, ls.Tool(), ls.Handler(s.registry.Resolve))
 	mcp.AddTool(m, cat.Tool(), cat.Handler(s.registry.Resolve))
 	mcp.AddTool(m, grep.Tool(), grep.Handler(s.registry.Resolve))
+	mcp.AddTool(m, stat.Tool(), stat.Handler(s.registry.Resolve))
 
 	// Workspace management tools operate on the registry directly.
 	mcp.AddTool(m, workspaceListTool(), s.handleWorkspaceList)

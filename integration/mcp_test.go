@@ -178,6 +178,69 @@ func TestIntegrationGrep(t *testing.T) {
 	}
 }
 
+func TestIntegrationStat(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "data.txt"), []byte("1234567890"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	type statDoc struct {
+		Path     string `json:"path"`
+		Type     string `json:"type"`
+		Size     *int64 `json:"size"`
+		Mode     string `json:"mode"`
+		Modified string `json:"modified"`
+	}
+	stat := func(args map[string]any) (statDoc, bool) {
+		t.Helper()
+		res := call(t, ctx, cs, "stat", args)
+		if res.IsError {
+			return statDoc{}, false
+		}
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		var doc statDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return doc, true
+	}
+
+	doc, ok := stat(map[string]any{"path": "data.txt"})
+	if !ok {
+		t.Fatal("stat file errored")
+	}
+	if doc.Path != "data.txt" || doc.Type != "file" {
+		t.Fatalf("unexpected stat result: %+v", doc)
+	}
+	if doc.Size == nil || *doc.Size != 10 {
+		t.Fatalf("size=%v, want 10", doc.Size)
+	}
+	if doc.Mode == "" || doc.Modified == "" {
+		t.Fatalf("missing mode/modified: %+v", doc)
+	}
+
+	doc, ok = stat(map[string]any{"path": "dir"})
+	if !ok || doc.Type != "directory" {
+		t.Fatalf("unexpected directory stat: %+v", doc)
+	}
+
+	if _, ok := stat(map[string]any{"path": "nope.txt"}); ok {
+		t.Fatal("expected error for missing path")
+	}
+	if _, ok := stat(map[string]any{"path": "../up.txt"}); ok {
+		t.Fatal("expected error for traversal path")
+	}
+}
+
 func entries(t *testing.T, res *mcp.CallToolResult) []map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(res.StructuredContent)
