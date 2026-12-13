@@ -7,11 +7,7 @@
 - Go version: go1.26.5
 - coreutils.ai executable: `coreutils.ai.exe` (11,941,888 bytes), built 2026-12-08
 - COREUTILS_WORKSPACE: not set
-- FableCut clone: `D:\shekhar\github\coreutils.ai\FableCut` (gitignored, untracked, read-only benchmark)
-  - Branch: `main`, HEAD: `d68511a` ("Docs: send a Studio project to another device (Open a .zip) (#189)")
-  - Working tree: clean
-  - Language: JavaScript/Node.js (zero-dependency browser video editor)
-  - MCP server: `mcp-server.js`, 20+ MCP tools
+- Tests are self-contained: temporary workspaces are created in `t.TempDir()`; no external repository is required.
 
 **Go checks (all pass)**
 - `gofmt -l .` — clean
@@ -26,7 +22,7 @@
 ## Phase 1: Multi-root workspace model — complete
 
 **Implemented**
-- `internal/roots/registry.go` — concurrency-safe root registry with stable session IDs (`root-1`, `root-2`, ...), startup roots protected, `Close()` for all roots, `Resolve()` for tool root selection (empty ID → single root or INVALID_INPUT if multiple)
+- `internal/roots/registry.go` — concurrency-safe root registry with stable session IDs (`root-1`, `root-2`, ...), startup roots protected, `Close()` for all roots, `Resolve()` for tool root selection (empty ID → single root or INVALID_INPUT if multiple) with a use count: a removed root closes when its last in-flight use is released
 - `internal/config/config.go` — `COREUTILS_WORKSPACE` parsed as OS-native path list (`os.PathListSeparator`), whitespace trimmed, empty entries skipped, duplicates deduplicated, at least one root required
 - `internal/app/app.go` — opens all workspace roots into the registry, passes registry to MCP server
 - `internal/mcpserver/server.go` — `New(registry, version)`, registers `ls`, `cat` with root resolver, registers `workspace_list`, `workspace_add`, `workspace_remove`, `Close()` method
@@ -53,7 +49,7 @@
 - `internal/tools/grep/schema.go` — Input/Output schemas, Tool definition with JSON Schema
 - `internal/tools/grep/operation.go` — grep operation: literal/regex/fixed-string matching, case-insensitive, recursive, hidden-file policy, include/exclude globs, max matches truncation, max output bytes truncation, binary file skipping (NUL byte detection), line-by-line streaming, context cancellation, root_id support
 - `internal/tools/grep/handler.go` — handler using RootResolver
-- `internal/tools/grep/operation_test.go` — 13 tests using real FableCut content as reference repo: literal, regex, case-insensitive, empty pattern, invalid regex, no match, recursive, hidden excluded/included, include/exclude globs, max matches, line numbers, multiple files
+- `internal/tools/grep/operation_test.go` — 16 tests on self-contained temporary workspaces: literal, regex, literal metacharacters, case-insensitive, empty pattern, invalid regex, no match, recursive nested, non-recursive, hidden excluded/included, include/exclude globs, max matches, line numbers, binary skipped, multiple files
 
 **Registered** — grep tool registered in MCP server as 6th tool (ls, cat, grep, workspace_list, workspace_add, workspace_remove)
 

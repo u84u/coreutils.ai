@@ -1,7 +1,9 @@
 package ls
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -238,8 +240,131 @@ func TestLSMaxEntriesTruncation(t *testing.T) {
 	if out.TotalReturned > 2 {
 		t.Fatalf("returned %d entries with max_entries=2", out.TotalReturned)
 	}
-	if out.EntriesInspected > 2 {
-		t.Fatalf("inspected %d entries with max_entries=2", out.EntriesInspected)
+	// Filtered-out entries do not consume max_entries, so inspection can
+	// pass the result budget while it determines whether more results exist.
+	if out.EntriesInspected < out.TotalReturned {
+		t.Fatalf("inspected %d entries but returned %d", out.EntriesInspected, out.TotalReturned)
+	}
+}
+
+func TestLSExactMaxEntriesNotTruncated(t *testing.T) {
+	ws := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", MaxEntries: 3})
+	if out.Truncated {
+		t.Fatalf("exact fit should not truncate: reason=%q", out.TruncationReason)
+	}
+	if out.TotalReturned != 3 {
+		t.Fatalf("returned %d entries, want 3", out.TotalReturned)
+	}
+}
+
+func TestLSHiddenEntriesDoNotConsumeBudget(t *testing.T) {
+	ws := t.TempDir()
+	// Hidden names sort before visible names, so they are read first.
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf(".hidden-%02d", i)
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("h"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("v"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", All: false, MaxEntries: 2})
+	names := entryNames(out)
+	if len(names) != 2 || !contains(names, "a.txt") || !contains(names, "b.txt") {
+		t.Fatalf("hidden entries starved visible results: %v", names)
+	}
+	if out.Truncated {
+		t.Fatalf("unexpected truncation for two visible entries: %q", out.TruncationReason)
+	}
+}
+
+func TestLSSizeSortWithoutLong(t *testing.T) {
+	ws := t.TempDir()
+	// Sizes: b=1, c=2, a=3. Name order would be a, b, c.
+	for name, size := range map[string]int{"a.txt": 3, "b.txt": 1, "c.txt": 2} {
+		if err := os.WriteFile(filepath.Join(ws, name), bytes.Repeat([]byte("x"), size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", Sort: "size"})
+	want := []string{"b.txt", "c.txt", "a.txt"}
+	names := entryNames(out)
+	for i, w := range want {
+		if names[i] != w {
+			t.Fatalf("expected %q at %d, got %v", w, i, names)
+		}
+	}
+	for _, e := range out.Entries {
+		if e.Size != nil || e.Modified != nil {
+			t.Fatalf("long=false must not expose size/modified: %+v", e)
+		}
+	}
+}
+
+func TestLSModifiedSortWithoutLong(t *testing.T) {
+	ws := t.TempDir()
+	// b oldest, c middle, a newest. Name order would be a, b, c.
+	times := map[string]time.Time{
+		"a.txt": time.Now().Add(-1 * time.Hour),
+		"b.txt": time.Now().Add(-3 * time.Hour),
+		"c.txt": time.Now().Add(-2 * time.Hour),
+	}
+	for name, mod := range times {
+		path := filepath.Join(ws, name)
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", Sort: "modified"})
+	want := []string{"b.txt", "c.txt", "a.txt"}
+	names := entryNames(out)
+	for i, w := range want {
+		if names[i] != w {
+			t.Fatalf("expected %q at %d, got %v", w, i, names)
+		}
+	}
+}
+
+func TestLSMaxDepthEmptyDirectoryNotTruncated(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "sub", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", Recursive: true, MaxDepth: 1, MaxEntries: 100})
+	if out.Truncated {
+		t.Fatalf("empty directory at max_depth must not truncate: %q", out.TruncationReason)
+	}
+}
+
+func TestLSMaxDepthNonEmptyDirectoryTruncated(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "sub", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "sub", "nested", "leaf.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, ws)
+	out := run(t, root, Input{Path: ".", Recursive: true, MaxDepth: 1, MaxEntries: 100})
+	if !out.Truncated || out.TruncationReason != "max_depth" {
+		t.Fatalf("expected max_depth truncation, got truncated=%v reason=%q", out.Truncated, out.TruncationReason)
 	}
 }
 

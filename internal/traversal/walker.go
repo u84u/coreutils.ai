@@ -51,7 +51,7 @@ type WalkResult struct {
 type Entry struct {
 	Path string // root-relative path (forward slashes)
 	Name string // basename
-	Type string // "file", "directory", "symlink"
+	Type string // "file", "directory", "symlink", or "special"
 }
 
 // Walk traverses the filesystem starting at StartPath within root. Results are
@@ -74,10 +74,6 @@ func Walk(ctx context.Context, root *fsroot.Root, opts WalkOptions) (*WalkResult
 	}
 
 	result.TotalReturned = len(result.Entries)
-	if opts.MaxEntries > 0 && len(result.Entries) >= opts.MaxEntries {
-		result.Truncated = true
-		result.TruncationReason = "max_entries"
-	}
 	return result, nil
 }
 
@@ -119,36 +115,37 @@ func walkDir(ctx context.Context, root *fsroot.Root, relPath string, depth int, 
 
 		result.EntriesInspected++
 
-		// Apply exclude filter first (exclude wins).
+		// Apply exclude filter first (exclude wins). Excluded directories are
+		// not descended into.
 		if matchesAny(rel, opts.Exclude) {
-			continue
-		}
-		// Apply include filter if supplied.
-		if len(opts.Include) > 0 && !matchesAny(rel, opts.Include) {
 			continue
 		}
 
 		// Determine type.
 		entryType := entryTypeFromDirEntry(de)
-		if !typeMatches(entryType, opts.TypeFilter) {
-			continue
-		}
 
-		// Only add entries that pass the type filter.
-		if opts.MaxEntries > 0 && *remaining <= 0 {
-			result.Truncated = true
-			result.TruncationReason = "max_entries"
-			return nil
-		}
-		if opts.MaxEntries > 0 {
-			*remaining--
-		}
+		// Include and type filters decide whether an entry is returned, but
+		// they must not stop recursion: a directory that does not match the
+		// filter can still contain matching descendants.
+		matched := typeMatches(entryType, opts.TypeFilter) &&
+			(len(opts.Include) == 0 || matchesAny(rel, opts.Include))
 
-		result.Entries = append(result.Entries, Entry{
-			Path: rel,
-			Name: name,
-			Type: entryType,
-		})
+		if matched {
+			if opts.MaxEntries > 0 && *remaining <= 0 {
+				result.Truncated = true
+				result.TruncationReason = "max_entries"
+				return nil
+			}
+			if opts.MaxEntries > 0 {
+				*remaining--
+			}
+
+			result.Entries = append(result.Entries, Entry{
+				Path: rel,
+				Name: name,
+				Type: entryType,
+			})
+		}
 
 		// Recurse into directories.
 		if opts.Recursive && entryType == "directory" {
@@ -175,13 +172,19 @@ func isHidden(name string) bool {
 }
 
 func entryTypeFromDirEntry(de fs.DirEntry) string {
-	if de.IsDir() {
+	mode := de.Type()
+	switch {
+	case mode.IsDir():
 		return "directory"
-	}
-	if (de.Type() & fs.ModeSymlink) != 0 {
+	case mode&fs.ModeSymlink != 0:
 		return "symlink"
+	case mode.IsRegular():
+		return "file"
+	default:
+		// FIFOs, devices, sockets, and other non-regular files must not be
+		// treated as readable text files by callers.
+		return "special"
 	}
-	return "file"
 }
 
 func typeMatches(entryType string, filter TypeFilter) bool {

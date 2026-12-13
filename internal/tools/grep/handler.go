@@ -7,15 +7,17 @@ import (
 	"github.com/u84u/coreutils.ai/internal/fsroot"
 )
 
-// RootResolver looks up an fsroot.Root by session ID.
-type RootResolver func(rootID string) (*fsroot.Root, error)
+// RootResolver looks up an fsroot.Root by session ID. On success the caller
+// must call release when the root is no longer used.
+type RootResolver func(rootID string) (*fsroot.Root, func(), error)
 
 func Handler(resolve RootResolver) func(context.Context, *mcp.CallToolRequest, Input) (*mcp.CallToolResult, Output, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, Output, error) {
-		root, err := resolve(in.RootID)
+		root, release, err := resolve(in.RootID)
 		if err != nil {
 			return nil, Output{}, err
 		}
+		defer release()
 		op := NewOperation(root)
 		out, err := op.Run(ctx, in)
 		if err != nil {

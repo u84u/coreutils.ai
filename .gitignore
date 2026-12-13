@@ -7,8 +7,5 @@
 .idea/
 .vscode/
 
-# FableCut benchmark clone (ignored, untracked - read-only benchmark)
-FableCut/
-
 # Goal specification (not part of the repository)
 MEGA_GOAL.md

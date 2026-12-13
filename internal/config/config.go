@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,16 @@ func Load() (*Config, error) {
 		}
 		if _, dup := seen[abs]; dup {
 			continue
+		}
+		info, statErr := os.Stat(abs)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return nil, errs.Wrap(errs.CodeInvalidInput, "workspace path does not exist: "+abs, statErr)
+			}
+			return nil, errs.Wrap(errs.CodeInvalidInput, "workspace path is not accessible: "+abs, statErr)
+		}
+		if !info.IsDir() {
+			return nil, errs.New(errs.CodeInvalidInput, "workspace path is not a directory: "+abs)
 		}
 		seen[abs] = struct{}{}
 		workspaces = append(workspaces, abs)

@@ -31,6 +31,11 @@ type Entry struct {
 	Type     string  `json:"type"`
 	Size     *int64  `json:"size,omitempty"`
 	Modified *string `json:"modified,omitempty"`
+
+	// Sort keys are always recorded so sort=size/modified works without
+	// long=true. They are never serialized.
+	sortSize     int64
+	sortModified time.Time
 }
 
 // Output is the structured ls result.
@@ -180,35 +185,47 @@ func (op *Operation) collect(ctx context.Context, relPath string, depth int, in 
 
 	var pending []dirEntry
 	for {
-		if st.budget <= 0 {
-			st.exhausted = true
-			break
-		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		batch, rerr := rd.ReadDir(readBatch)
-		limit := len(batch)
-		if st.budget < limit {
-			limit = st.budget
-		}
-		for i := 0; i < limit; i++ {
-			st.budget--
+		for _, de := range batch {
 			st.inspected++
-			entry, isDir, cerr := op.classify(relPath, batch[i].Name(), in.Long)
+			name := de.Name()
+			entry, isDir, cerr := op.classify(relPath, name, in.Long)
 			if cerr != nil {
 				return nil, cerr
 			}
 			if entry == nil {
 				continue
 			}
-			if st.recursive && isDir && depth >= st.maxDepth {
-				st.depthLimited = true
+
+			// Only entries that pass the output filter consume max_entries.
+			// Skipped hidden or filtered-out entries must not starve the
+			// visible result set.
+			listed := op.filter(*entry, in)
+			if listed {
+				if st.budget <= 0 {
+					st.exhausted = true
+					break
+				}
+				st.budget--
 			}
-			pending = append(pending, dirEntry{entry: *entry, isDir: isDir})
-			if st.budget <= 0 {
-				st.exhausted = true
-				break
+
+			if listed || (st.recursive && isDir) {
+				pending = append(pending, dirEntry{entry: *entry, isDir: isDir})
+			}
+
+			// A directory at the depth limit is only truncation if it
+			// actually contains an entry that would have been listed.
+			if st.recursive && isDir && depth >= st.maxDepth && !st.depthLimited && (in.All || !isHidden(name)) {
+				found, herr := op.hasListedChild(entry.Path, in)
+				if herr != nil {
+					return nil, herr
+				}
+				if found {
+					st.depthLimited = true
+				}
 			}
 		}
 		if st.exhausted {
@@ -257,26 +274,63 @@ func (op *Operation) classify(dir string, name string, long bool) (*Entry, bool,
 		}
 		return nil, false, mapFSError(err)
 	}
-	m := info.Mode()
-	var typ string
-	switch {
-	case m&os.ModeSymlink != 0:
-		typ = "symlink"
-	case m.IsDir():
-		typ = "directory"
-	case m.IsRegular():
-		typ = "file"
-	default:
-		typ = "other"
+	typ := entryType(info.Mode())
+	entry := &Entry{
+		Name:         name,
+		Path:         full,
+		Type:         typ,
+		sortSize:     info.Size(),
+		sortModified: info.ModTime(),
 	}
-	entry := &Entry{Name: name, Path: full, Type: typ}
 	if long {
-		size := info.Size()
+		size := entry.sortSize
 		entry.Size = &size
-		mod := info.ModTime().UTC().Format(time.RFC3339)
+		mod := entry.sortModified.UTC().Format(time.RFC3339)
 		entry.Modified = &mod
 	}
 	return entry, typ == "directory", nil
+}
+
+func entryType(m os.FileMode) string {
+	switch {
+	case m&os.ModeSymlink != 0:
+		return "symlink"
+	case m.IsDir():
+		return "directory"
+	case m.IsRegular():
+		return "file"
+	default:
+		return "other"
+	}
+}
+
+// hasListedChild reports whether dir contains at least one entry that the
+// given input's filter would return. It is used to decide whether hitting
+// max_depth actually dropped content.
+func (op *Operation) hasListedChild(relPath string, in Input) (bool, error) {
+	rd, err := op.root.OpenDir(relPath)
+	if err != nil {
+		// If the directory cannot be read, content was not listed either way;
+		// treat it as limited rather than failing the whole listing.
+		return true, nil
+	}
+	defer rd.Close()
+
+	for {
+		batch, rerr := rd.ReadDir(readBatch)
+		for _, de := range batch {
+			probe := Entry{Name: de.Name(), Type: entryType(de.Type())}
+			if op.filter(probe, in) {
+				return true, nil
+			}
+		}
+		if rerr == io.EOF {
+			return false, nil
+		}
+		if rerr != nil {
+			return true, nil
+		}
+	}
 }
 
 func (op *Operation) filter(entry Entry, in Input) bool {
@@ -309,8 +363,9 @@ func sortPending(entries []dirEntry, sortKey string, reverse bool) {
 			// Deterministic tie-break for equal sizes.
 			return entries[i].entry.Name < entries[j].entry.Name
 		case "modified":
-			if mi, mj := entries[i].entry.modifiedValue(), entries[j].entry.modifiedValue(); mi != mj {
-				return mi < mj
+			mi, mj := entries[i].entry.sortModified, entries[j].entry.sortModified
+			if !mi.Equal(mj) {
+				return mi.Before(mj)
 			}
 			// Deterministic tie-break for equal modification times.
 			return entries[i].entry.Name < entries[j].entry.Name
@@ -362,15 +417,5 @@ func mapFSError(err error) error {
 }
 
 func (e Entry) sizeValue() int64 {
-	if e.Size != nil {
-		return *e.Size
-	}
-	return 0
-}
-
-func (e Entry) modifiedValue() string {
-	if e.Modified != nil {
-		return *e.Modified
-	}
-	return ""
+	return e.sortSize
 }

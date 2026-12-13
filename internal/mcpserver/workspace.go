@@ -75,7 +75,9 @@ func (s *Server) handleWorkspaceAdd(ctx context.Context, req *mcp.CallToolReques
 	if in.Reason == "" {
 		return nil, workspaceAddOutput{}, errors.New(errors.CodeInvalidInput, "reason is required")
 	}
-	rootID, err := s.registry.Add(in.Path, false)
+	// The path must be absolute and must not be a broad root such as a drive
+	// root or the home directory. The registry performs these checks.
+	rootID, err := s.registry.AddRuntime(in.Path)
 	if err != nil {
 		return nil, workspaceAddOutput{}, err
 	}

@@ -41,7 +41,7 @@ internal/tools/grep/         grep tool (schema, handler, operation)
 internal/tools/ls/           ls tool (schema, handler, operation)
 internal/traversal/          shared traversal walker + line reader
 internal/version/            build-injected version
-integration/                 deterministic + FableCut integration tests
+integration/                 MCP protocol integration tests
 ```
 
 ## Input / output schemas
@@ -69,7 +69,9 @@ Input (all optional unless noted):
 
 Output: `path`, `entries[]` (name, path, type, size?, modified?), `total_entries_returned`, `entries_inspected`, `truncated`, `truncation_reason`.
 
-Sorting is applied per directory (each directory's entries are sorted independently as recursion descends), not globally across the whole tree. Modified-time and size sorting use the entry name as a deterministic tie-breaker. Reverse sorting is the exact reverse of the forward sort.
+Sorting is applied per directory (each directory's entries are sorted independently as recursion descends), not globally across the whole tree. Modified-time and size sorting use the entry name as a deterministic tie-breaker. Reverse sorting is the exact reverse of the forward sort. Size and modified sorting work without `long`; the `size` and `modified` fields appear only when `long=true`.
+
+`max_entries` bounds the returned entries. Entries removed by `all`, `files_only`, or `directories_only` do not count against it, so hidden files cannot starve the visible result set. A directory at `max_depth` sets `truncated` only when it holds at least one entry that would have been listed.
 
 `max_output_bytes` bounds the structured/text content payload — i.e. the serialized tool output emitted as both `structuredContent` and JSON `content`. It does not bound the entire wire protocol envelope (JSON-RPC framing, IDs, method, params, etc.). Mandatory response metadata (`path`, `total_entries_returned`, `entries_inspected`, `truncated`, `truncation_reason`) is preserved even when output is truncated; if the metadata itself cannot fit, the call fails with `INVALID_INPUT`.
 
@@ -165,16 +167,6 @@ go build ./cmd/coreutils-ai
 ```
 
 The `-race` detector is not available on this Windows/LLVM toolchain (no C compiler).
-
-### FableCut integration
-
-The locally cloned `ronak-create/FableCut` repository is used as a real-world read-only workspace. It is never copied into or modified by this project.
-
-```bash
-FABLECUT_PATH=/path/to/FableCut go test ./integration/ -run TestFableCutIntegration -v
-```
-
-When `FABLECUT_PATH` is unset, the FableCut test skips and CI does not depend on it.
 
 ## Workspace confinement
 

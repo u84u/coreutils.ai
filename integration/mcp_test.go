@@ -124,6 +124,60 @@ func TestIntegrationLsCat(t *testing.T) {
 	}
 }
 
+func TestIntegrationGrep(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	write := func(rel, content string) {
+		if err := os.MkdirAll(filepath.Join(ws, filepath.Dir(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ws, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main.go", "package main\n// needle\n")
+	write("internal/deep.go", "package internal\n// needle\n")
+	write(".hidden/secret.go", "// needle\n")
+
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	// Recursive search finds nested matches, skips hidden entries.
+	res := call(t, ctx, cs, "grep", map[string]any{"pattern": "needle", "fixed_string": true, "recursive": true})
+	if res.IsError {
+		t.Fatalf("grep errored: %v", res.Content)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var doc struct {
+		Matches []struct {
+			Path string `json:"path"`
+			Line int    `json:"line"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	paths := map[string]bool{}
+	for _, m := range doc.Matches {
+		paths[m.Path] = true
+	}
+	if !paths["main.go"] || !paths["internal/deep.go"] {
+		t.Fatalf("recursive grep missed files: %v", paths)
+	}
+	if paths[".hidden/secret.go"] {
+		t.Fatal("hidden file must not be searched with all=false")
+	}
+
+	// Invalid regex is a tool error.
+	res = call(t, ctx, cs, "grep", map[string]any{"pattern": "[invalid"})
+	if !res.IsError {
+		t.Fatal("expected invalid regex error")
+	}
+}
+
 func entries(t *testing.T, res *mcp.CallToolResult) []map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(res.StructuredContent)

@@ -7,9 +7,10 @@
 // workspace_remove MCP operations.
 //
 // The registry lock is held only during map lookups; it is never held during
-// filesystem traversal or reads. Removed roots are unlinked from the registry
-// but not closed, so in-flight requests on a removed root continue to work
-// until their operation completes.
+// filesystem traversal or reads. Each root keeps a use count: Resolve counts a
+// use and returns a release function. A removed root stays open until its last
+// use is released, so in-flight requests on a removed root continue to work
+// and the handle closes as soon as they finish.
 package roots
 
 import (
@@ -41,8 +42,11 @@ type Registry struct {
 
 type entry struct {
 	root      *fsroot.Root
+	path      string // cleaned absolute path, used for duplicate detection
 	origin    string // "startup" or "runtime"
 	protected bool
+	refs      int  // active uses returned by Resolve; guarded by Registry.mu
+	removed   bool // unlinked from the registry; close after the last use
 }
 
 // NewRegistry creates an empty root registry.
@@ -52,50 +56,70 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Add opens the given path as a root and registers it. If protected is true,
-// the root cannot be removed at workspace_remove time. Returns the assigned
-// root ID.
+// Add opens the given path as a startup root and registers it. If protected is
+// true, the root cannot be removed at workspace_remove time. Returns the
+// assigned root ID.
 func (r *Registry) Add(path string, protected bool) (string, error) {
+	return r.add(path, protected, true)
+}
+
+// AddRuntime validates and registers a runtime-added root. The path must be
+// absolute, must not be a drive/filesystem root or the home directory, and must
+// not duplicate an already-active root. Runtime roots are not protected.
+func (r *Registry) AddRuntime(path string) (string, error) {
+	abs, err := ensureAbs(path)
+	if err != nil {
+		return "", err
+	}
+	broad, err := isBroadRoot(abs)
+	if err != nil {
+		return "", err
+	}
+	if broad {
+		return "", errors.New(errors.CodeInvalidInput, "root path is too broad; add a specific project directory")
+	}
+	return r.add(abs, false, false)
+}
+
+func (r *Registry) add(path string, protected, startup bool) (string, error) {
 	root, err := fsroot.Open(path)
 	if err != nil {
 		return "", errors.Wrap(errors.CodeIO, "failed to open root", err)
 	}
+	cleaned := filepath.Clean(path)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	// Duplicate roots would make root_id selection ambiguous; deduplicate.
+	for _, e := range r.roots {
+		if e.path == cleaned {
+			_ = root.Close()
+			return "", errors.New(errors.CodeInvalidInput, "workspace root is already active")
+		}
+	}
+
+	origin := "runtime"
+	if startup {
+		origin = "startup"
+	}
 
 	rootID := fmt.Sprintf("root-%d", r.nextID)
 	r.nextID++
 	r.roots[rootID] = &entry{
 		root:      root,
-		origin:    "startup",
+		path:      cleaned,
+		origin:    origin,
 		protected: protected,
-	}
-	if protected {
-		r.roots[rootID].origin = "startup"
-	} else {
-		r.roots[rootID].origin = "runtime"
 	}
 	r.order = append(r.order, rootID)
 	return rootID, nil
 }
 
-// Get returns the root for the given ID, or false if not found. The returned
-// root is safe to use without holding the registry lock.
-func (r *Registry) Get(rootID string) (*fsroot.Root, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	e, ok := r.roots[rootID]
-	if !ok {
-		return nil, false
-	}
-	return e.root, true
-}
-
 // Remove unlinks the root with the given ID from the registry. Startup
-// (protected) roots cannot be removed. The root is not closed, so in-flight
-// requests continue to work. Returns an error if the ID is unknown or the
-// root is protected.
+// (protected) roots cannot be removed. The handle stays open while a request
+// uses the root and closes when the last use is released. Returns an error if
+// the ID is unknown or the root is protected.
 func (r *Registry) Remove(rootID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -113,7 +137,13 @@ func (r *Registry) Remove(rootID string) error {
 			break
 		}
 	}
-	_ = e
+	e.removed = true
+	if e.refs == 0 {
+		// No request is using the root, so the handle can close now. A close
+		// error here is not reported: the root is already unlinked, and a
+		// deferred close after the last use cannot report one either.
+		_ = e.root.Close()
+	}
 	return nil
 }
 
@@ -149,30 +179,55 @@ func (r *Registry) Close() error {
 	return firstErr
 }
 
-// Resolve selects a root for a tool call. If rootID is non-empty, it looks
-// up that specific root. If rootID is empty and there is exactly one root,
-// that root is returned. If rootID is empty and there are multiple roots, an
-// INVALID_INPUT error is returned (callers must not silently choose).
-func (r *Registry) Resolve(rootID string) (*fsroot.Root, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+// Resolve selects a root for a tool call and counts one use of it. If rootID
+// is non-empty, it looks up that specific root. If rootID is empty and there
+// is exactly one root, that root is returned. If rootID is empty and there are
+// multiple roots, an INVALID_INPUT error is returned (callers must not
+// silently choose).
+//
+// On success the caller must call release exactly once when the request no
+// longer uses the root. The root must not be used after release. release is
+// safe to call more than once.
+func (r *Registry) Resolve(rootID string) (*fsroot.Root, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var e *entry
 	if rootID != "" {
-		e, ok := r.roots[rootID]
+		var ok bool
+		e, ok = r.roots[rootID]
 		if !ok {
-			return nil, errors.New(errors.CodeNotFound, "root not found")
+			return nil, nil, errors.New(errors.CodeNotFound, "root not found")
 		}
-		return e.root, nil
+	} else {
+		if len(r.roots) == 0 {
+			return nil, nil, errors.New(errors.CodeInvalidInput, "no workspace roots configured")
+		}
+		if len(r.roots) > 1 {
+			return nil, nil, errors.New(errors.CodeInvalidInput, "multiple workspace roots configured; root_id is required")
+		}
+		for _, cand := range r.roots {
+			e = cand
+			break
+		}
 	}
-	if len(r.roots) == 0 {
-		return nil, errors.New(errors.CodeInvalidInput, "no workspace roots configured")
+	e.refs++
+	return e.root, r.releaseFunc(e), nil
+}
+
+// releaseFunc returns a release function that ends one use of e. When the last
+// use of a removed root ends, the handle closes.
+func (r *Registry) releaseFunc(e *entry) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			e.refs--
+			if e.refs == 0 && e.removed {
+				_ = e.root.Close()
+			}
+		})
 	}
-	if len(r.roots) > 1 {
-		return nil, errors.New(errors.CodeInvalidInput, "multiple workspace roots configured; root_id is required")
-	}
-	for _, e := range r.roots {
-		return e.root, nil
-	}
-	return nil, errors.New(errors.CodeInvalidInput, "no workspace roots configured")
 }
 
 // ensureAbs validates that path is an absolute path and returns it cleaned.
