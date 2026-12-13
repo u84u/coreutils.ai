@@ -15,6 +15,7 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 - `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated). Hidden (dot-prefixed) directories are not traversed and hidden entries are omitted unless `all=true`.
 - `cat` — read a regular file with line/byte/scan accounting (UTF-8 only). Directories, FIFOs, devices, sockets, and other non-regular objects are rejected.
 - `head` — return the first lines of a regular text file, bounded by line and byte limits. Binary files are rejected.
+- `tail` — return the last lines of a regular text file. It reads backwards with bounded memory and rejects binary files.
 - `grep` — search for a literal or regex pattern in files, line by line, with match context (path, line number, text). Binary files are skipped. Supports include/exclude globs, max matches, and max output bytes truncation.
 - `stat` — report metadata for one path: type, size (regular files only), UTC modification time, permissions, and safe symlink details. It never reads file content.
 - `find` — find files and directories by name glob, path pattern, type, or extension. It traverses recursively up to `max_depth` and returns metadata only; symlinks are listed but never followed.
@@ -47,6 +48,7 @@ internal/tools/grep/         grep tool (schema, handler, operation)
 internal/tools/head/         head tool (schema, handler, operation)
 internal/tools/ls/           ls tool (schema, handler, operation)
 internal/tools/stat/         stat tool (schema, handler, operation)
+internal/tools/tail/         tail tool (schema, handler, operation)
 internal/traversal/          shared traversal walker + line reader
 internal/version/            build-injected version
 integration/                 MCP protocol integration tests
@@ -174,6 +176,21 @@ Output: `path`, `content`, `lines_returned`, `bytes_returned`, `file_size`, `tru
 
 `head` streams the file and returns the first `lines` lines with their original terminators, so CRLF and a missing final newline are preserved. A binary file (a NUL byte in the first 8,192 bytes) is rejected with `BINARY_FILE`. A line that does not fit in `max_bytes` is not partially returned; the call stops before it with `truncation_reason: max_bytes`.
 
+### `tail`
+
+Input:
+
+| field | type | default | hard max |
+|---|---|---|---|
+| root_id | string | — | — |
+| path | string | — (required) | — |
+| lines | int | 10 | 5,000 |
+| max_bytes | int | 65,536 | 1,048,576 |
+
+Output: `path`, `content`, `lines_returned`, `bytes_returned`, `file_size`, `truncated`, `truncation_reason?` (`max_lines`, `max_bytes`, or `scan_limit`).
+
+`tail` reads the file backwards in 32 KiB blocks, so memory stays bounded. It stops at the start of the file, after `lines` lines, or after 8 MiB of scanned bytes (`scan_limit`). A trailing newline does not create an empty last line. Complete lines are returned with their original terminators, so CRLF is preserved. Content that contains a NUL byte fails with `BINARY_FILE`, and content that is not valid UTF-8 fails with `MALFORMED_ENCODING`.
+
 ### `file`
 
 Input:
@@ -206,6 +223,7 @@ Failed reads are never silently converted into successful empty output. Unexpect
 - `find`: entry budget (`max_entries`, hard 5,000), depth budget (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576) counted on the exact serialized entries, deterministic name-sorted depth-first order, metadata only (no content reads, no symlink following).
 - `file`: one bounded sample per call (`sample_bytes`, hard 65,536), non-regular entries rejected before opening, format detection limited to magic numbers.
 - `head`: streaming read, line budget (`lines`, hard 5,000), output byte budget (`max_bytes`, hard 1,048,576), binary rejection from the first 8,192 bytes, regular files only.
+- `tail`: reverse block read with bounded memory, 8 MiB scan cap, line budget (`lines`, hard 5,000), output byte budget (`max_bytes`, hard 1,048,576), regular files only.
 - Mandatory response metadata is preserved under truncation; if the metadata itself cannot fit within `max_output_bytes`, the call fails with `INVALID_INPUT`.
 
 ## Installation
@@ -260,7 +278,7 @@ Three additional MCP tools manage the root registry at runtime:
 
 ## Known limitations
 
-- Only `ls`, `cat`, `head`, `grep`, `stat`, `find`, and `file` are implemented.
+- Only `ls`, `cat`, `head`, `tail`, `grep`, `stat`, `find`, and `file` are implemented.
 - Only UTF-8 encoding in `cat` and `grep`.
 - `os.Root` is not a complete OS sandbox.
 

@@ -453,3 +453,32 @@ func TestIntegrationHead(t *testing.T) {
 		t.Fatal("expected binary file error")
 	}
 }
+
+func TestIntegrationTail(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("a\nb\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "tail", map[string]any{"path": "notes.txt", "lines": 2})
+	if res.IsError {
+		t.Fatalf("tail errored: %v", res.Content)
+	}
+	var doc struct {
+		Content       string `json:"content"`
+		LinesReturned int    `json:"lines_returned"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if doc.Content != "b\nc\n" || doc.LinesReturned != 2 {
+		t.Fatalf("got %+v", doc)
+	}
+}

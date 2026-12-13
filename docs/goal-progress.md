@@ -102,6 +102,16 @@
 
 **Registered** — head is the 10th tool. MCP discovery and `TestIntegrationHead` cover it. README and `docs/security.md` updated.
 
+## Phase 2 tool: tail — complete (P1)
+
+**Implemented**
+- `internal/tools/tail/schema.go` — Input/Output schemas, Tool definition; bounded `lines`/`max_bytes`
+- `internal/tools/tail/operation.go` — reverse 32 KiB block read with bounded memory, 8 MiB scan cap, trailing-newline rule (no phantom last line), CRLF preserved, `max_lines`/`max_bytes`/`scan_limit` truncation, binary and malformed UTF-8 rejection, regular files only
+- `internal/tools/tail/handler.go` — handler using `RootResolver`
+- `internal/tools/tail/operation_test.go` — 19 tests: empty, single line, trailing newline, last lines with and without final newline, whole file, blank lines, CRLF, byte budget, long line, huge file read from the end, scan cap, binary, malformed UTF-8, directory, missing, empty path, escape, limits, cancellation
+
+**Registered** — tail is the 11th tool. MCP discovery and `TestIntegrationTail` cover it. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `tail`.
+Next P1 tool from the plan: `wc`.
