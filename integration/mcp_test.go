@@ -361,3 +361,56 @@ func content(t *testing.T, res *mcp.CallToolResult) string {
 	}
 	return doc.Content
 }
+
+func TestIntegrationFile(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "raw.bin"), []byte("ab\x00cd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"notes.txt", "text"},
+		{"raw.bin", "binary"},
+		{"sub", "special"},
+	}
+	for _, c := range cases {
+		res := call(t, ctx, cs, "file", map[string]any{"path": c.path})
+		if res.IsError {
+			t.Fatalf("file %s errored: %v", c.path, res.Content)
+		}
+		var doc struct {
+			Path           string `json:"path"`
+			Classification string `json:"classification"`
+		}
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if doc.Classification != c.want {
+			t.Fatalf("file %s: got %q, want %q", c.path, doc.Classification, c.want)
+		}
+		if filepath.IsAbs(doc.Path) {
+			t.Fatalf("file exposes absolute path: %s", doc.Path)
+		}
+	}
+
+	res := call(t, ctx, cs, "file", map[string]any{"path": "missing.txt"})
+	if !res.IsError {
+		t.Fatal("expected error for missing file")
+	}
+}

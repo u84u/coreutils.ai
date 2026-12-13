@@ -82,6 +82,16 @@
 
 **Tests** — all pass: `gofmt -l .` clean, `go vet ./...`, `go test -count=1 ./...`, `go build ./cmd/coreutils-ai`.
 
+## Phase 2 tool: file — complete (P1)
+
+**Implemented**
+- `internal/tools/file/schema.go` — Input/Output schemas, Tool definition; bounded `sample_bytes`, `classification` enum
+- `internal/tools/file/operation.go` — bounded sample read with context checks, classification (`text|binary|unknown|special`), NUL byte → binary, valid UTF-8 → text, invalid UTF-8 → unknown, partial trailing rune trimmed at the sample boundary, special types for non-regular entries (never opened), magic-number format detection behind `detect_format`
+- `internal/tools/file/handler.go` — handler using `RootResolver`
+- `internal/tools/file/operation_test.go` — 18 tests: empty, UTF-8, NUL, malformed UTF-8, sample cut inside a rune, exact-size sample, default sample limit, rejected sample limits, directory as special, format on/off/short sample/unknown text, missing path, empty path, path escape, symlink follow, cancellation, large file sampled
+
+**Registered** — file is the 9th tool (ls, cat, grep, stat, find, file, workspace_list, workspace_add, workspace_remove); MCP discovery updated. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `file` (content classification), or `head`/`tail` if prefix/suffix reads are more useful first.
+Next P1 tool from the plan: `head`, then `tail`.

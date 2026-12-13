@@ -6,6 +6,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/u84u/coreutils.ai/internal/roots"
 	"github.com/u84u/coreutils.ai/internal/tools/cat"
+	"github.com/u84u/coreutils.ai/internal/tools/file"
 	"github.com/u84u/coreutils.ai/internal/tools/find"
 	"github.com/u84u/coreutils.ai/internal/tools/grep"
 	"github.com/u84u/coreutils.ai/internal/tools/ls"
@@ -19,7 +20,7 @@ type Server struct {
 }
 
 // New constructs the server, opens the filesystem roots once, registers the
-// path tools (ls, cat, grep, stat, find) with a root resolver, and registers
+// path tools (ls, cat, grep, stat, find, file) with a root resolver, and registers
 // the workspace_* management tools.
 func New(registry *roots.Registry, version string) *Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "coreutils.ai", Version: version}, nil)
@@ -35,6 +36,7 @@ func (s *Server) register(m *mcp.Server) {
 	mcp.AddTool(m, grep.Tool(), grep.Handler(s.registry.Resolve))
 	mcp.AddTool(m, stat.Tool(), stat.Handler(s.registry.Resolve))
 	mcp.AddTool(m, find.Tool(), find.Handler(s.registry.Resolve))
+	mcp.AddTool(m, file.Tool(), file.Handler(s.registry.Resolve))
 
 	// Workspace management tools operate on the registry directly.
 	mcp.AddTool(m, workspaceListTool(), s.handleWorkspaceList)
