@@ -45,6 +45,10 @@ type WalkResult struct {
 	EntriesInspected int
 	Truncated        bool
 	TruncationReason string
+
+	// DepthLimited is set when MaxDepth stopped the descent into a directory
+	// that still had at least one visible child.
+	DepthLimited bool
 }
 
 // Entry is a single traversal result.
@@ -152,6 +156,13 @@ func walkDir(ctx context.Context, root *fsroot.Root, relPath string, depth int, 
 			// Hidden directories are not traversed when All=false (checked
 			// above via isHidden).
 			if opts.MaxDepth > 0 && depth >= opts.MaxDepth {
+				if !result.DepthLimited {
+					found, herr := hasVisibleChild(root, rel, opts.All)
+					if herr != nil {
+						return herr
+					}
+					result.DepthLimited = found
+				}
 				continue
 			}
 			if err := walkDir(ctx, root, rel, depth+1, opts, result, remaining); err != nil {
@@ -165,6 +176,21 @@ func walkDir(ctx context.Context, root *fsroot.Root, relPath string, depth int, 
 		}
 	}
 	return nil
+}
+
+// hasVisibleChild reports whether dir contains at least one entry that the
+// hidden policy allows. It is used to decide whether MaxDepth dropped content.
+func hasVisibleChild(root *fsroot.Root, relPath string, all bool) (bool, error) {
+	entries, err := root.ReadDir(relPath, -1)
+	if err != nil {
+		return true, nil
+	}
+	for _, de := range entries {
+		if all || !isHidden(de.Name()) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func isHidden(name string) bool {

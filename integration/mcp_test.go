@@ -241,6 +241,63 @@ func TestIntegrationStat(t *testing.T) {
 	}
 }
 
+func TestIntegrationFind(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "internal", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "internal", "deep", "util.go"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "notes.md"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "find", map[string]any{"extension": ".go"})
+	if res.IsError {
+		t.Fatalf("find errored: %v", res.Content)
+	}
+	ps := entryPaths(entries(t, res))
+	if len(ps) != 2 || !contains(ps, "main.go") || !contains(ps, "internal/deep/util.go") {
+		t.Fatalf("find extension result: %v", ps)
+	}
+	for _, p := range ps {
+		if filepath.IsAbs(p) {
+			t.Fatalf("find exposes absolute path: %s", p)
+		}
+	}
+
+	res = call(t, ctx, cs, "find", map[string]any{"type": "directory"})
+	if res.IsError {
+		t.Fatalf("find type errored: %v", res.Content)
+	}
+	ps = entryPaths(entries(t, res))
+	if !contains(ps, "internal") || !contains(ps, "internal/deep") || contains(ps, "main.go") {
+		t.Fatalf("find type result: %v", ps)
+	}
+
+	res = call(t, ctx, cs, "find", map[string]any{"name": "*.nomatch"})
+	if res.IsError {
+		t.Fatalf("find no-match errored: %v", res.Content)
+	}
+	if len(entries(t, res)) != 0 {
+		t.Fatalf("expected empty no-match result: %v", entryPaths(entries(t, res)))
+	}
+
+	if res := call(t, ctx, cs, "find", map[string]any{"type": "banana"}); !res.IsError {
+		t.Fatal("expected error for invalid type")
+	}
+	if res := call(t, ctx, cs, "find", map[string]any{"path": "../up"}); !res.IsError {
+		t.Fatal("expected error for traversal path")
+	}
+}
+
 func entries(t *testing.T, res *mcp.CallToolResult) []map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(res.StructuredContent)

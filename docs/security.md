@@ -45,10 +45,11 @@ Errors carry stable, machine-readable codes: `INVALID_INPUT`, `NOT_FOUND`, `NOT_
 - `cat`: regular files only; line budget (`max_lines`, hard 5,000), byte budget (`max_bytes`, hard 1,048,576), scan budget (`max_scan_bytes`, hard 67,108,864), UTF-8 only. FIFO reads cannot block because the file type is validated before opening.
 - `grep`: match budget (`max_matches`, hard 10,000), output byte budget (`max_output_bytes`, hard 1,048,576) counted on the exact serialized matches, per-line scan budget (65,536 bytes), streaming line reads, no whole-file reads, context cancellation between files and lines. A stated `max_output_bytes` too small for the response metadata is rejected with `INVALID_INPUT` instead of returning an oversized result.
 - `stat`: metadata only, no content reads, so it cannot block on a FIFO or device. It uses `Lstat` first and follows a symlink only with `follow_symlink=true`. A symlink target is printed root-relative only when it resolves inside the workspace; an absolute or escaping target is never printed, and following it returns `SYMLINK_NOT_ALLOWED`.
+- `find`: entry budget (`max_entries`, hard 5,000), depth budget (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576). It reads directory entries and metadata only, never file content. Hidden entries are filtered before descent, `exclude` stops descent into matching directories, and symlinks are listed but never followed, so it cannot escape the root or block on a FIFO or device. Truncation is explicit and zero matches is a successful empty result.
 
 ## Known limitations
 
-- Implemented tools: `ls`, `cat`, `grep`, `stat`, `workspace_list`, `workspace_add`, `workspace_remove`.
+- Implemented tools: `ls`, `cat`, `grep`, `stat`, `find`, `workspace_list`, `workspace_add`, `workspace_remove`.
 - Only UTF-8 is supported by `cat`.
 - `os.Root` is not a full OS sandbox (see above).
 - Continuation in `cat` is line-level only; no byte-offset continuation.

@@ -69,6 +69,19 @@
 
 **Tests** — all pass: `gofmt -l .` clean, `go vet ./...`, `go test -count=1 ./...`, `go build ./cmd/coreutils-ai`, `GOOS=linux go vet ./...`.
 
+## Phase 2 tool: find — complete (P0)
+
+**Implemented**
+- `internal/tools/find/schema.go` — Input/Output schemas, Tool definition; `type` enum, bounded `max_depth`/`max_entries`/`max_output_bytes`
+- `internal/tools/find/operation.go` — name glob, path_pattern glob, type filter (any/file/directory/symlink), extension, hidden policy, include/exclude, bounded recursive traversal via the shared walker, metadata for matches only (size for regular files), explicit `max_entries`/`max_depth`/`output_bytes` truncation, empty result on zero matches
+- `internal/tools/find/handler.go` — handler using `RootResolver`
+- `internal/traversal/walker.go` — `WalkResult.DepthLimited`: `max_depth` counts as truncation only when the directory at the limit still has a visible child
+- `internal/tools/find/operation_test.go` — 20 tests: recursive, hidden, extension, name glob, path pattern, type filter, invalid type, no match, start file, depth truncation (empty vs non-empty), exact max_entries, false-truncation guard, output bytes, tiny metadata, traversal, missing path, no symlink follow, deterministic order, cancellation
+
+**Registered** — find is the 8th tool (ls, cat, grep, stat, find, workspace_list, workspace_add, workspace_remove); MCP discovery and a new `TestIntegrationFind` cover it. README and `docs/security.md` updated.
+
+**Tests** — all pass: `gofmt -l .` clean, `go vet ./...`, `go test -count=1 ./...`, `go build ./cmd/coreutils-ai`.
+
 ## Next step
 
-Next P0 tool from the plan: `find` (metadata and name traversal). `stat` is complete.
+Next P1 tool from the plan: `file` (content classification), or `head`/`tail` if prefix/suffix reads are more useful first.
