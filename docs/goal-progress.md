@@ -92,6 +92,16 @@
 
 **Registered** — file is the 9th tool (ls, cat, grep, stat, find, file, workspace_list, workspace_add, workspace_remove); MCP discovery updated. README and `docs/security.md` updated.
 
+## Phase 2 tool: head — complete (P1)
+
+**Implemented**
+- `internal/tools/head/schema.go` — Input/Output schemas, Tool definition; bounded `lines`/`max_bytes`
+- `internal/tools/head/operation.go` — streaming prefix read, byte-exact terminators (CRLF and missing final newline preserved), binary rejection from the first 8,192 bytes, `max_lines`/`max_bytes` truncation, regular files only
+- `internal/tools/head/handler.go` — handler using `RootResolver`
+- `internal/tools/head/operation_test.go` — 16 tests: empty, fewer lines, default 10, explicit lines, exact count, unterminated final line, CRLF, byte budget, long line, binary, directory, missing, empty path, escape, limits, cancellation
+
+**Registered** — head is the 10th tool. MCP discovery and `TestIntegrationHead` cover it. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `head`, then `tail`.
+Next P1 tool from the plan: `tail`.

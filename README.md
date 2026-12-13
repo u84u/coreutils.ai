@@ -14,6 +14,7 @@ This is **not** GNU Coreutils, is not affiliated with the GNU project, and does 
 
 - `ls` — list directory entries (bounded, recursive, sorted, filtered, truncated). Hidden (dot-prefixed) directories are not traversed and hidden entries are omitted unless `all=true`.
 - `cat` — read a regular file with line/byte/scan accounting (UTF-8 only). Directories, FIFOs, devices, sockets, and other non-regular objects are rejected.
+- `head` — return the first lines of a regular text file, bounded by line and byte limits. Binary files are rejected.
 - `grep` — search for a literal or regex pattern in files, line by line, with match context (path, line number, text). Binary files are skipped. Supports include/exclude globs, max matches, and max output bytes truncation.
 - `stat` — report metadata for one path: type, size (regular files only), UTC modification time, permissions, and safe symlink details. It never reads file content.
 - `find` — find files and directories by name glob, path pattern, type, or extension. It traverses recursively up to `max_depth` and returns metadata only; symlinks are listed but never followed.
@@ -43,6 +44,7 @@ internal/tools/cat/          cat tool (schema, handler, operation)
 internal/tools/file/         file tool (schema, handler, operation)
 internal/tools/find/         find tool (schema, handler, operation)
 internal/tools/grep/         grep tool (schema, handler, operation)
+internal/tools/head/         head tool (schema, handler, operation)
 internal/tools/ls/           ls tool (schema, handler, operation)
 internal/tools/stat/         stat tool (schema, handler, operation)
 internal/traversal/          shared traversal walker + line reader
@@ -157,6 +159,21 @@ Output: `path`, `entries[]` (path, type, size?, modified), `total_entries_return
 
 `find` always traverses recursively; `max_depth` bounds the descent. `name` matches the base name, `path_pattern` matches the root-relative path (or the base name if it has no `/`), and `extension` accepts `go` or `.go`. Hidden entries are skipped and not traversed unless `all=true`. `exclude` also stops descent into a matching directory. Zero matches is a successful empty result. A `path` that is a file is matched as a single entry. Symlinks are reported as `symlink` and are never followed or descended into.
 
+### `head`
+
+Input:
+
+| field | type | default | hard max |
+|---|---|---|---|
+| root_id | string | — | — |
+| path | string | — (required) | — |
+| lines | int | 10 | 5,000 |
+| max_bytes | int | 65,536 | 1,048,576 |
+
+Output: `path`, `content`, `lines_returned`, `bytes_returned`, `file_size`, `truncated`, `truncation_reason?` (`max_lines` or `max_bytes`).
+
+`head` streams the file and returns the first `lines` lines with their original terminators, so CRLF and a missing final newline are preserved. A binary file (a NUL byte in the first 8,192 bytes) is rejected with `BINARY_FILE`. A line that does not fit in `max_bytes` is not partially returned; the call stops before it with `truncation_reason: max_bytes`.
+
 ### `file`
 
 Input:
@@ -188,6 +205,7 @@ Failed reads are never silently converted into successful empty output. Unexpect
 - `cat`: regular files only; FIFO/device/socket rejection before opening so reads cannot block; line budget (`max_lines`, hard 5,000), byte budget (`max_bytes`, hard 1,048,576), scan budget (`max_scan_bytes`, hard 67,108,864), UTF-8 only.
 - `find`: entry budget (`max_entries`, hard 5,000), depth budget (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576) counted on the exact serialized entries, deterministic name-sorted depth-first order, metadata only (no content reads, no symlink following).
 - `file`: one bounded sample per call (`sample_bytes`, hard 65,536), non-regular entries rejected before opening, format detection limited to magic numbers.
+- `head`: streaming read, line budget (`lines`, hard 5,000), output byte budget (`max_bytes`, hard 1,048,576), binary rejection from the first 8,192 bytes, regular files only.
 - Mandatory response metadata is preserved under truncation; if the metadata itself cannot fit within `max_output_bytes`, the call fails with `INVALID_INPUT`.
 
 ## Installation
@@ -242,7 +260,7 @@ Three additional MCP tools manage the root registry at runtime:
 
 ## Known limitations
 
-- Only `ls`, `cat`, `grep`, `stat`, `find`, and `file` are implemented.
+- Only `ls`, `cat`, `head`, `grep`, `stat`, `find`, and `file` are implemented.
 - Only UTF-8 encoding in `cat` and `grep`.
 - `os.Root` is not a complete OS sandbox.
 

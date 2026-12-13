@@ -414,3 +414,42 @@ func TestIntegrationFile(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+func TestIntegrationHead(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("a\nb\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "head", map[string]any{"path": "notes.txt", "lines": 2})
+	if res.IsError {
+		t.Fatalf("head errored: %v", res.Content)
+	}
+	var doc struct {
+		Content       string `json:"content"`
+		LinesReturned int    `json:"lines_returned"`
+		Truncated     bool   `json:"truncated"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if doc.Content != "a\nb\n" || doc.LinesReturned != 2 || !doc.Truncated {
+		t.Fatalf("got %+v", doc)
+	}
+
+	binary := filepath.Join(ws, "raw.bin")
+	if err := os.WriteFile(binary, []byte("x\x00y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = call(t, ctx, cs, "head", map[string]any{"path": "raw.bin"})
+	if !res.IsError {
+		t.Fatal("expected binary file error")
+	}
+}
