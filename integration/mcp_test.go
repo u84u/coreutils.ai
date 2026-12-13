@@ -513,3 +513,43 @@ func TestIntegrationWc(t *testing.T) {
 		t.Fatalf("got %+v", doc)
 	}
 }
+
+func TestIntegrationTree(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "sub", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "sub", "deep", "x.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "tree", map[string]any{"max_depth": 1})
+	if res.IsError {
+		t.Fatalf("tree errored: %v", res.Content)
+	}
+	var doc struct {
+		Entries []struct {
+			Path  string `json:"path"`
+			Type  string `json:"type"`
+			Depth int    `json:"depth"`
+		} `json:"entries"`
+		Truncated        bool   `json:"truncated"`
+		TruncationReason string `json:"truncation_reason"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(doc.Entries) != 1 || doc.Entries[0].Path != "sub" || doc.Entries[0].Depth != 1 {
+		t.Fatalf("entries: %+v", doc.Entries)
+	}
+	if !doc.Truncated || doc.TruncationReason != "max_depth" {
+		t.Fatalf("truncation: %+v", doc)
+	}
+}

@@ -122,6 +122,16 @@
 
 **Registered** — wc is the 12th tool. MCP discovery and `TestIntegrationWc` cover it. README and `docs/security.md` updated.
 
+## Phase 2 tool: tree — complete (P1)
+
+**Implemented**
+- `internal/tools/tree/schema.go` — Input/Output schemas, Tool definition; bounded `max_depth`/`max_entries`/`max_output_bytes`, `directories_only`
+- `internal/tools/tree/operation.go` — structured hierarchy via the shared walker, depth relative to the start path, hidden policy, include/exclude, `max_depth`/`max_entries`/`output_bytes` truncation, name-sorted deterministic order, symlinks listed but never followed, file start path rejected
+- `internal/tools/tree/handler.go` — handler using `RootResolver`
+- `internal/tools/tree/operation_test.go` — 19 tests: full hierarchy, deterministic order, hidden policy, empty directory, directories only, subdirectory start, depth truncation and false-truncation guard, exact and over entry budget, output bytes, include/exclude, invalid glob, missing path, file start, escape, limits, symlink not followed, cancellation
+
+**Registered** — tree is the 13th tool. MCP discovery and `TestIntegrationTree` cover it. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `tree`.
+Next P1 tool from the plan: `diff`.
