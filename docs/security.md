@@ -46,13 +46,14 @@ Errors carry stable, machine-readable codes: `INVALID_INPUT`, `NOT_FOUND`, `NOT_
 - `grep`: match budget (`max_matches`, hard 10,000), output byte budget (`max_output_bytes`, hard 1,048,576) counted on the exact serialized matches, per-line scan budget (65,536 bytes), streaming line reads, no whole-file reads, context cancellation between files and lines. A stated `max_output_bytes` too small for the response metadata is rejected with `INVALID_INPUT` instead of returning an oversized result.
 - `stat`: metadata only, no content reads, so it cannot block on a FIFO or device. It uses `Lstat` first and follows a symlink only with `follow_symlink=true`. A symlink target is printed root-relative only when it resolves inside the workspace; an absolute or escaping target is never printed, and following it returns `SYMLINK_NOT_ALLOWED`.
 - `find`: entry budget (`max_entries`, hard 5,000), depth budget (`max_depth`, hard 64), output byte budget (`max_output_bytes`, hard 1,048,576). It reads directory entries and metadata only, never file content. Hidden entries are filtered before descent, `exclude` stops descent into matching directories, and symlinks are listed but never followed, so it cannot escape the root or block on a FIFO or device. Truncation is explicit and zero matches is a successful empty result.
+- `wc`: streaming scan of regular files only in 64 KiB chunks with a scan budget (`max_scan_bytes`, hard 67,108,864); counts stop at the limit and are marked incomplete. The byte count uses metadata and needs no read.
 - `tail`: reverse block read of regular files only with bounded memory and an 8 MiB scan cap, line budget (`lines`, hard 5,000) and output byte budget (`max_bytes`, hard 1,048,576). Binary and malformed UTF-8 content is rejected instead of being returned.
 - `head`: streaming read of regular files only, line budget (`lines`, hard 5,000) and output byte budget (`max_bytes`, hard 1,048,576), binary rejection from the first 8,192 bytes. A FIFO or device is rejected before opening, so the call cannot block.
 - `file`: one bounded sample per call (`sample_bytes`, default 8,192, hard 65,536), so it never loads a whole file. Non-regular entries are identified from metadata and never opened, so a FIFO or device cannot block the call. Format detection is limited to a short magic-number list and makes no content claims beyond it.
 
 ## Known limitations
 
-- Implemented tools: `ls`, `cat`, `head`, `tail`, `grep`, `stat`, `find`, `file`, `workspace_list`, `workspace_add`, `workspace_remove`.
+- Implemented tools: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `stat`, `find`, `file`, `workspace_list`, `workspace_add`, `workspace_remove`.
 - Only UTF-8 is supported by `cat`.
 - `os.Root` is not a full OS sandbox (see above).
 - Continuation in `cat` is line-level only; no byte-offset continuation.

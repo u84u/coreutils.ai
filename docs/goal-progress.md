@@ -112,6 +112,16 @@
 
 **Registered** — tail is the 11th tool. MCP discovery and `TestIntegrationTail` cover it. README and `docs/security.md` updated.
 
+## Phase 2 tool: wc — complete (P1)
+
+**Implemented**
+- `internal/tools/wc/schema.go` — Input/Output schemas, Tool definition; bounded `max_scan_bytes`
+- `internal/tools/wc/operation.go` — streaming 64 KiB scan, LF line count, Unicode whitespace word count, metadata byte count, optional rune count with chunk-boundary carry, `scan_complete`/`scan_limit` marking, regular files only
+- `internal/tools/wc/handler.go` — handler using `RootResolver`
+- `internal/tools/wc/operation_test.go` — 18 tests: empty, simple counts, final newline semantics, CRLF, whitespace boundaries, Unicode words and runes, rune across a chunk boundary, malformed UTF-8, bytes-only from metadata, single count, scan limit, exact scan size, limit validation, directory, missing, empty path, escape, cancellation
+
+**Registered** — wc is the 12th tool. MCP discovery and `TestIntegrationWc` cover it. README and `docs/security.md` updated.
+
 ## Next step
 
-Next P1 tool from the plan: `wc`.
+Next P1 tool from the plan: `tree`.

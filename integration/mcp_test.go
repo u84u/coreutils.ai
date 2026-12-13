@@ -482,3 +482,34 @@ func TestIntegrationTail(t *testing.T) {
 		t.Fatalf("got %+v", doc)
 	}
 }
+
+func TestIntegrationWc(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("one two\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cs, done := newInMemorySession(t, ws)
+	defer done()
+
+	res := call(t, ctx, cs, "wc", map[string]any{"path": "notes.txt"})
+	if res.IsError {
+		t.Fatalf("wc errored: %v", res.Content)
+	}
+	var doc struct {
+		Lines        int64 `json:"lines"`
+		Words        int64 `json:"words"`
+		Bytes        int64 `json:"bytes"`
+		ScanComplete bool  `json:"scan_complete"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if doc.Lines != 2 || doc.Words != 3 || doc.Bytes != 14 || !doc.ScanComplete {
+		t.Fatalf("got %+v", doc)
+	}
+}

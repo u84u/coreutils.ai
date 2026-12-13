@@ -13,6 +13,7 @@ import (
 	"github.com/u84u/coreutils.ai/internal/tools/ls"
 	"github.com/u84u/coreutils.ai/internal/tools/stat"
 	"github.com/u84u/coreutils.ai/internal/tools/tail"
+	"github.com/u84u/coreutils.ai/internal/tools/wc"
 )
 
 // Server wraps the MCP SDK server and owns tool registration.
@@ -22,8 +23,8 @@ type Server struct {
 }
 
 // New constructs the server, opens the filesystem roots once, registers the
-// path tools (ls, cat, head, tail, grep, stat, find, file) with a root resolver, and
-// registers
+// path tools (ls, cat, head, tail, wc, grep, stat, find, file) with a root
+// resolver, and registers
 // the workspace_* management tools.
 func New(registry *roots.Registry, version string) *Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "coreutils.ai", Version: version}, nil)
@@ -38,6 +39,7 @@ func (s *Server) register(m *mcp.Server) {
 	mcp.AddTool(m, cat.Tool(), cat.Handler(s.registry.Resolve))
 	mcp.AddTool(m, head.Tool(), head.Handler(s.registry.Resolve))
 	mcp.AddTool(m, tail.Tool(), tail.Handler(s.registry.Resolve))
+	mcp.AddTool(m, wc.Tool(), wc.Handler(s.registry.Resolve))
 	mcp.AddTool(m, grep.Tool(), grep.Handler(s.registry.Resolve))
 	mcp.AddTool(m, stat.Tool(), stat.Handler(s.registry.Resolve))
 	mcp.AddTool(m, find.Tool(), find.Handler(s.registry.Resolve))
